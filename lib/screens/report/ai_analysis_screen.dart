@@ -1,28 +1,20 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../../data/mock_data.dart';
 import '../../models/models.dart';
+import '../../services/auth_service.dart';
+import '../../services/report_pipeline.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
 import '../matches/matches_screen.dart';
 
-/// Shows the two-stage AI pipeline: characteristic extraction → match scoring.
+/// Runs and shows the two-stage AI pipeline:
+/// upload → extract characteristics (Gemini) → compare → rank matches.
 class AiAnalysisScreen extends StatefulWidget {
-  final ReportType type;
-  final String title;
-  final String category;
-  final String location;
+  final ReportDraft draft;
 
-  const AiAnalysisScreen({
-    super.key,
-    required this.type,
-    required this.title,
-    required this.category,
-    required this.location,
-  });
+  const AiAnalysisScreen({super.key, required this.draft});
 
   @override
   State<AiAnalysisScreen> createState() => _AiAnalysisScreenState();
@@ -31,54 +23,68 @@ class AiAnalysisScreen extends StatefulWidget {
 class _AiAnalysisScreenState extends State<AiAnalysisScreen>
     with SingleTickerProviderStateMixin {
   static const _steps = [
-    (Icons.cloud_upload_rounded, AppColors.sky, 'Uploading photos'),
+    (Icons.photo_size_select_large_rounded, AppColors.sky, 'Preparing photos'),
     (Icons.document_scanner_rounded, AppColors.ai, 'Extracting characteristics with AI'),
     (Icons.compare_rounded, AppColors.accent, 'Comparing with existing reports'),
     (Icons.leaderboard_rounded, AppColors.found, 'Ranking potential matches'),
   ];
 
   int _step = 0;
-  Timer? _timer;
+  PipelineResult? _result;
+  String? _error;
   late final AnimationController _spin =
       AnimationController(vsync: this, duration: const Duration(seconds: 3))..repeat();
 
-  bool get _done => _step >= _steps.length;
+  bool get _done => _result != null;
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(milliseconds: 1000), (t) {
-      setState(() => _step++);
-      if (_done) {
-        t.cancel();
-        _spin.stop();
-      }
+    _run();
+  }
+
+  Future<void> _run() async {
+    setState(() {
+      _error = null;
+      _step = 0;
     });
+    if (!_spin.isAnimating) _spin.repeat();
+    try {
+      final result = await runReportPipeline(widget.draft, onStep: (s) {
+        if (mounted) setState(() => _step = s.index);
+      });
+      if (!mounted) return;
+      setState(() {
+        _result = result;
+        _step = _steps.length;
+      });
+      _spin.stop();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = friendlyError(e));
+      _spin.stop();
+    }
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
     _spin.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final extracted = AiExtractedData(
-      category: widget.category,
-      color: 'Black',
-      brand: 'JanSport',
-      features: const ['Red keychain', 'Laptop sleeve', 'Tear at bottom'],
-    );
-    final isLost = widget.type == ReportType.lost;
+    final type = widget.draft.type;
+    final isLost = type == ReportType.lost;
+    final matches = _result?.newMatches ?? const <Match>[];
+    final editing = widget.draft.original != null;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('AI Analysis'),
         automaticallyImplyLeading: false,
         actions: [
-          if (_done)
+          if (_done || _error != null)
             IconButton(
               icon: const Icon(Icons.close_rounded),
               onPressed: () => Navigator.pop(context),
@@ -156,13 +162,17 @@ class _AiAnalysisScreenState extends State<AiAnalysisScreen>
           ),
           const SizedBox(height: 20),
           Text(
-            _done ? 'Report submitted! 🎉' : 'Analysing your item…',
+            _error != null
+                ? 'Something went wrong'
+                : _done
+                    ? (editing ? 'Report updated! ✨' : 'Report submitted! 🎉')
+                    : 'Analysing your item…',
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.headlineMedium,
           ),
           const SizedBox(height: 4),
           Text(
-            widget.title.isEmpty ? 'Untitled item' : widget.title,
+            widget.draft.title.isEmpty ? 'Untitled item' : widget.draft.title,
             textAlign: TextAlign.center,
             style: const TextStyle(color: AppColors.textSecondary, fontSize: 15),
           ),
@@ -173,16 +183,32 @@ class _AiAnalysisScreenState extends State<AiAnalysisScreen>
               children: [for (var i = 0; i < _steps.length; i++) _stepRow(i)],
             ),
           ),
+          if (_error != null) ...[
+            const SizedBox(height: 16),
+            NoticeBanner(icon: Icons.error_rounded, color: AppColors.lost, text: _error!),
+            const SizedBox(height: 20),
+            GradientButton(
+              icon: Icons.refresh_rounded,
+              onPressed: _run,
+              label: 'Try again',
+            ),
+          ],
           if (_done) ...[
             const SizedBox(height: 18),
-            AiDataCard(data: extracted),
+            AiDataCard(data: _result!.report.aiExtractedData),
             const SizedBox(height: 16),
             NoticeBanner(
               icon: isLost ? Icons.auto_awesome_rounded : Icons.notifications_active_rounded,
               color: AppColors.found,
               text: isLost
-                  ? '${MockData.matches.length} potential matches found. We’ll keep looking and notify you of new ones.'
-                  : 'We’ll notify likely owners. You’ll be alerted when someone claims it.',
+                  ? (matches.isEmpty
+                      ? 'No similar found items yet. We’ll notify you the moment one is reported.'
+                      : '${matches.length} potential match${matches.length == 1 ? '' : 'es'} found. '
+                          'We’ll keep looking and notify you of new ones.')
+                  : (matches.isEmpty
+                      ? 'No matching lost reports yet. The owner will be alerted when they report it.'
+                      : 'We notified ${matches.length} likely owner${matches.length == 1 ? '' : 's'}. '
+                          'You’ll be alerted when someone verifies a claim.'),
             ),
             const SizedBox(height: 24),
             if (isLost)
@@ -191,7 +217,7 @@ class _AiAnalysisScreenState extends State<AiAnalysisScreen>
                 icon: Icons.auto_awesome_rounded,
                 onPressed: () => Navigator.pushReplacement(
                   context,
-                  MaterialPageRoute(builder: (_) => MatchesScreen(report: MockData.lostBackpack)),
+                  MaterialPageRoute(builder: (_) => MatchesScreen(report: _result!.report)),
                 ),
                 label: 'View Potential Matches',
               ),
@@ -209,7 +235,7 @@ class _AiAnalysisScreenState extends State<AiAnalysisScreen>
 
   Widget _stepRow(int i) {
     final complete = i < _step;
-    final active = i == _step;
+    final active = i == _step && _error == null;
     final s = _steps[i];
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),

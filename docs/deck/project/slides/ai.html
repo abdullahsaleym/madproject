@@ -1,0 +1,36 @@
+<section id="ai" class="alt" data-transition="push">
+<x-shape kind="ellipse" class="orb v" style="left:760px; top:420px;"></x-shape>
+<div class="head" style="margin-bottom:48px;">
+<p class="eyebrow-pill in">Part 3 · Manzer Bibi</p>
+<h2 class="in" style="--i:1;">Gemini reads the photo</h2>
+</div>
+<div class="row" style="gap:28px; align-items:center;">
+<div class="card in" style="--i:2; width:420px; padding:36px;">
+<p class="tag">INPUT</p>
+<h3>Photo + words</h3>
+<p class="body">Up to 2 compressed photos, the title, the category and the description.</p>
+<p class="body" style="color:#F3F1FF;">“shoe”, category <b>Other</b></p>
+</div>
+<x-shape kind="arrow-right" class="fadein" style="--i:4; width:84px; height:42px; background:#9D8FFF;"></x-shape>
+<div class="popin" style="--i:5; width:240px; height:240px; border-radius:120px; display:flex; align-items:center; justify-content:center; background:linear-gradient(135deg, #7B6BFF 0%, #C04FD8 60%, #FF6FA8 100%); box-shadow:0 0 90px rgba(157, 143, 255, 0.6), 0 40px 80px rgba(4, 2, 18, 0.6);">
+<div class="col" style="align-items:center; gap:4px;">
+<x-icon name="Lightning" style="width:56px; height:56px; color:#FFFFFF;"></x-icon>
+<p style="font-family:'Space Grotesk', Arial, sans-serif; font-size:32px; font-weight:700; color:#FFFFFF;">Gemini</p>
+</div>
+</div>
+<x-shape kind="arrow-right" class="fadein" style="--i:7; width:84px; height:42px; background:#FF7AB8;"></x-shape>
+<div class="card glow in" style="--i:8; width:600px; padding:36px;">
+<p class="tag">OUTPUT · JSON SCHEMA</p>
+<p class="json"><span class="k">category</span>: <span class="v">Clothing</span><br><span class="k">color</span>: <span class="v">White / Black</span><br><span class="k">brand</span>: <span class="v">Puma</span><br><span class="k">features</span>: <span class="v">black stripe logo, lace up</span></p>
+<p class="body" style="font-size:24px;">Brand and features read from the photo – the user never typed them.</p>
+</div>
+</div>
+<div class="row fragment" style="gap:20px; margin-top:44px;">
+<p class="cap-pill">Flash-Lite: biggest free quota</p>
+<p class="cap-pill">≤ 2 photos per call</p>
+<p class="cap-pill">5 s spacing · 1 retry</p>
+<p class="cap-pill">Text fallback – never stuck</p>
+</div>
+<div class="foot"><p>FindBack</p><p class="num"></p></div>
+<aside>Manzer: Stage one of our AI pipeline. We send up to two compressed photos and the text to Gemini 3.5 Flash-Lite through Firebase AI Logic, with a JSON schema so it must return a category from our ten, a colour, a brand and up to five features. In testing it read the brand Puma and a black stripe logo straight from a shoe photo. Click: to protect the free quota we cap photos, space requests five seconds apart, retry once if Google is busy, and fall back to text extraction so a report never gets stuck. If the user picks Other, we adopt Gemini’s category.</aside>
+</section>

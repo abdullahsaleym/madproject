@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../../data/mock_data.dart';
 import '../../models/models.dart';
+import '../../services/report_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
 import '../shell/main_shell.dart';
@@ -21,7 +21,13 @@ class MyReportsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final reports = MockData.myReports;
+    return StreamBuilder<List<Report>>(
+      stream: ReportService.instance.mine(),
+      builder: (context, snap) => _build(context, snap.data ?? const []),
+    );
+  }
+
+  Widget _build(BuildContext context, List<Report> reports) {
     final lost = reports.where((r) => r.type == ReportType.lost).length;
     final found = reports.length - lost;
     final active = reports.where((r) => r.status.stage < 3).length;
@@ -107,17 +113,22 @@ class MyReportsScreen extends StatelessWidget {
             ),
           ],
           body: TabBarView(
-            children: [for (final t in _tabs) _list(context, t.$2)],
+            children: [for (final t in _tabs) _list(context, reports, t.$2)],
           ),
         ),
       ),
     );
   }
 
-  Widget _list(BuildContext context, ReportStatus? status) {
+  Widget _list(BuildContext context, List<Report> reports, ReportStatus? status) {
     final items = status == null
-        ? MockData.myReports
-        : MockData.myReports.where((r) => r.status == status).toList();
+        ? reports
+        : reports
+            .where((r) =>
+                r.status == status ||
+                // Expired reports are listed with the resolved ones.
+                (status == ReportStatus.resolved && r.status == ReportStatus.closed))
+            .toList();
     if (items.isEmpty) {
       return EmptyState(
         icon: status?.icon ?? Icons.inventory_2_rounded,

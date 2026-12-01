@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
-import '../../data/mock_data.dart';
 import '../../models/models.dart';
+import '../../services/chat_service.dart';
+import '../../services/maintenance_service.dart';
+import '../../services/push_service.dart';
 import '../../theme/app_theme.dart';
 import '../chat/chat_list_screen.dart';
 import '../home/home_screen.dart';
@@ -31,11 +33,26 @@ class MainShellState extends State<MainShell> {
     ProfileScreen(),
   ];
 
+  final _unreadChats = ChatService.instance.unreadTotal();
+
+  @override
+  void initState() {
+    super.initState();
+    MaintenanceService.instance.runOnce();
+    PushService.instance.start();
+  }
+
   void goTo(int i) => setState(() => _index = i);
 
   @override
   Widget build(BuildContext context) {
-    final unreadChats = MockData.chats.fold<int>(0, (a, c) => a + c.unread);
+    return StreamBuilder<int>(
+      stream: _unreadChats,
+      builder: (context, snap) => _build(context, snap.data ?? 0),
+    );
+  }
+
+  Widget _build(BuildContext context, int unreadChats) {
     return Scaffold(
       extendBody: true,
       body: IndexedStack(index: _index, children: _pages),

@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../../data/mock_data.dart';
 import '../../models/models.dart';
+import '../../services/auth_service.dart';
+import '../../services/report_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
 import '../reports/report_detail_screen.dart';
@@ -27,6 +28,9 @@ class BrowseScreen extends StatefulWidget {
 
 class _BrowseScreenState extends State<BrowseScreen> {
   final _search = TextEditingController();
+  final _board = ReportService.instance.publicBoard();
+  List<Report> _all = const [];
+  bool _loading = true;
   late String? _category = widget.initialCategory;
   late ReportType? _type = widget.initialType;
   _Sort _sort = _Sort.newest;
@@ -40,15 +44,17 @@ class _BrowseScreenState extends State<BrowseScreen> {
 
   List<Report> get _results {
     final q = _search.text.trim().toLowerCase();
-    final list = MockData.allPublic.where((r) {
+    final list = _all.where((r) {
       if (_type != null && r.type != _type) return false;
       if (_category != null && r.category != _category) return false;
       if (q.isEmpty) return true;
       return r.title.toLowerCase().contains(q) ||
           r.description.toLowerCase().contains(q) ||
           r.locationLabel.toLowerCase().contains(q) ||
-          r.aiExtractedData.brand.toLowerCase().contains(q) ||
-          r.aiExtractedData.color.toLowerCase().contains(q);
+          // Found items' AI details are private, so search can't reveal them.
+          (r.type == ReportType.lost &&
+              (r.aiExtractedData.brand.toLowerCase().contains(q) ||
+                  r.aiExtractedData.color.toLowerCase().contains(q)));
     }).toList();
     switch (_sort) {
       case _Sort.newest:
@@ -63,6 +69,17 @@ class _BrowseScreenState extends State<BrowseScreen> {
 
   @override
   Widget build(BuildContext context) {
+    return StreamBuilder<List<Report>>(
+      stream: _board,
+      builder: (context, snap) {
+        _all = snap.data ?? const [];
+        _loading = !snap.hasData && !snap.hasError;
+        return _build(context);
+      },
+    );
+  }
+
+  Widget _build(BuildContext context) {
     final results = _results;
     return Scaffold(
       appBar: AppBar(
@@ -158,7 +175,9 @@ class _BrowseScreenState extends State<BrowseScreen> {
             ),
           ),
           Expanded(
-            child: results.isEmpty
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : results.isEmpty
                 ? const EmptyState(
                     icon: Icons.search_off_rounded,
                     title: 'No items found',
@@ -192,7 +211,10 @@ class _BrowseScreenState extends State<BrowseScreen> {
   }
 
   void _open(Report r) => Navigator.push(
-      context, MaterialPageRoute(builder: (_) => ReportDetailScreen(report: r)));
+      context,
+      MaterialPageRoute(
+          builder: (_) => ReportDetailScreen(
+              report: r, isMine: r.userId == AuthService.instance.uid)));
 
   Widget _seg(String label, ReportType? t, LinearGradient g) {
     final sel = _type == t;

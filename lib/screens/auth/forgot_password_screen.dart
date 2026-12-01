@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../services/auth_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
 
@@ -28,8 +29,14 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       return;
     }
     setState(() => _loading = true);
-    await Future.delayed(const Duration(milliseconds: 900));
-    if (mounted) setState(() => _sent = true);
+    try {
+      await AuthService.instance.sendPasswordReset(_email.text);
+      if (mounted) setState(() => _sent = true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      showSnack(context, friendlyError(e), icon: Icons.error_rounded, color: AppColors.lost);
+    }
   }
 
   @override
@@ -60,7 +67,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           const SizedBox(height: 8),
           Text(
             _sent
-                ? 'We sent a reset link to ${_email.text}. It expires in 30 minutes.'
+                ? 'We sent a reset link to ${_email.text}. Check your spam folder if you don’t see it.'
                 : 'No worries! Enter your university email and we’ll send you a reset link.',
             textAlign: TextAlign.center,
             style: const TextStyle(color: AppColors.textSecondary, height: 1.5),

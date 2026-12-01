@@ -1,6 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
+import '../services/auth_service.dart';
+import '../services/report_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/format.dart';
 
@@ -18,13 +21,17 @@ void showSnack(BuildContext context, String message, {IconData? icon, Color? col
     ));
 }
 
-/// Placeholder "photo" for an item: category-coloured gradient with icon,
-/// decorative circles and a swatch of the item's real colour.
+/// Item photo. Small sizes use the report's stored thumbnail; with [full] the
+/// full-size photo [photoIndex] is loaded. Without photos it shows a
+/// placeholder: category-coloured gradient with icon, decorative circles and a
+/// swatch of the item's colour.
 class ItemThumb extends StatelessWidget {
   final Report report;
   final double size;
   final double radius;
   final bool showSwatch;
+  final int photoIndex;
+  final bool full;
 
   const ItemThumb({
     super.key,
@@ -32,10 +39,55 @@ class ItemThumb extends StatelessWidget {
     this.size = 72,
     this.radius = 16,
     this.showSwatch = true,
+    this.photoIndex = 0,
+    this.full = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    final uid = AuthService.instance.firebaseUser?.uid ?? '';
+    final canSee = report.photosPublic || report.canView(uid);
+    // Private thumbnails (found items, hidden lost photos) load for the owner
+    // and approved viewers only.
+    if (photoIndex == 0 && report.thumbnail == null && report.photoCount > 0 && canSee) {
+      return FutureBuilder<Report>(
+        future: ReportService.instance.withDetails(report),
+        builder: (_, snap) => snap.data?.thumbnail == null
+            ? _placeholder()
+            : ItemThumb(
+                report: snap.data!,
+                size: size,
+                radius: radius,
+                showSwatch: showSwatch,
+                full: full),
+      );
+    }
+    if (!canSee) return _placeholder(locked: report.photoCount > 0);
+
+    final thumb = photoIndex == 0 ? report.thumbnail : null;
+    Widget image(Uint8List bytes) => ClipRRect(
+          borderRadius: BorderRadius.circular(radius),
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: Image.memory(bytes,
+                fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => _placeholder()),
+          ),
+        );
+
+    if (full && photoIndex < report.photoCount) {
+      return FutureBuilder<Uint8List?>(
+        future: ReportService.instance.photo(report.reportId, photoIndex),
+        builder: (_, snap) => snap.data != null
+            ? image(snap.data!)
+            : (thumb != null ? image(thumb) : _placeholder()),
+      );
+    }
+    return thumb != null ? image(thumb) : _placeholder();
+  }
+
+  /// [locked]: the item has photos the viewer isn't allowed to see yet.
+  Widget _placeholder({bool locked = false}) {
     final cat = report.cat;
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
@@ -61,7 +113,22 @@ class ItemThumb extends StatelessWidget {
                 child: Icon(cat.icon,
                     color: Colors.white.withValues(alpha: 0.95), size: s * 0.42),
               ),
-              if (showSwatch && s >= 48)
+              if (locked && s >= 40)
+                Positioned(
+                  right: s * 0.08,
+                  bottom: s * 0.08,
+                  child: Container(
+                    padding: EdgeInsets.all((s * 0.04).clamp(3, 8).toDouble()),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.35),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(Icons.lock_rounded,
+                        color: Colors.white, size: (s * 0.13).clamp(10, 26).toDouble()),
+                  ),
+                ),
+              // The colour swatch would leak a hidden detail, so it's skipped when locked.
+              if (showSwatch && !locked && s >= 48)
                 Positioned(
                   left: s * 0.1,
                   bottom: s * 0.1,
@@ -996,8 +1063,9 @@ class MenuItemData {
       {this.subtitle, this.onTap, this.trailing, this.destructive = false});
 }
 
-/// Bottom sheet for flagging a listing as spam/abuse.
-Future<void> showFlagSheet(BuildContext context) {
+/// Bottom sheet for flagging a listing (or a user) as spam/abuse.
+/// The flag is stored in the `flags` collection for moderators.
+Future<void> showFlagSheet(BuildContext context, {String reportId = '', String userId = ''}) {
   const reasons = [
     (Icons.campaign_rounded, AppColors.warning, 'Spam or advertisement'),
     (Icons.report_gmailerrorred_rounded, AppColors.lost, 'Fake or misleading report'),
@@ -1027,10 +1095,19 @@ Future<void> showFlagSheet(BuildContext context) {
             ListTile(
               leading: IconBox(r.$1, color: r.$2, size: 38),
               title: Text(r.$3, style: const TextStyle(fontWeight: FontWeight.w600)),
-              onTap: () {
+              onTap: () async {
                 Navigator.pop(ctx);
-                showSnack(context, 'Thanks – the listing has been flagged for review.',
-                    icon: Icons.flag_rounded, color: AppColors.warning);
+                try {
+                  await ReportService.instance
+                      .flag(reason: r.$3, reportId: reportId, userId: userId);
+                  if (!context.mounted) return;
+                  showSnack(context, 'Thanks – the listing has been flagged for review.',
+                      icon: Icons.flag_rounded, color: AppColors.warning);
+                } catch (_) {
+                  if (!context.mounted) return;
+                  showSnack(context, 'Couldn’t send the flag. Try again later.',
+                      icon: Icons.error_rounded, color: AppColors.lost);
+                }
               },
             ),
           const SizedBox(height: 8),

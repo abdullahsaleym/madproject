@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../../data/mock_data.dart';
+import '../../models/models.dart';
+import '../../services/auth_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
 
@@ -13,21 +14,63 @@ class EditProfileScreen extends StatefulWidget {
 
 class _EditProfileScreenState extends State<EditProfileScreen> {
   static const _programs = ['BS-IT', 'BS-CS', 'BS-SE', 'BBA', 'BS-EE'];
+  final _name = TextEditingController();
+  final _phone = TextEditingController();
   String _program = 'BS-IT';
-  int _semester = 6;
+  int _semester = 1;
   bool _loading = false;
+  AppUser? _user;
+
+  @override
+  void initState() {
+    super.initState();
+    AuthService.instance.loadCurrentUser().then((u) {
+      if (!mounted) return;
+      setState(() {
+        _user = u;
+        _name.text = u.name;
+        _phone.text = u.phone;
+        _program = _programs.contains(u.program) ? u.program : _programs.first;
+        _semester = u.semester.clamp(1, 8);
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _phone.dispose();
+    super.dispose();
+  }
 
   Future<void> _save() async {
+    if (_name.text.trim().isEmpty) {
+      showSnack(context, 'Enter your name.', icon: Icons.info_rounded, color: AppColors.warning);
+      return;
+    }
     setState(() => _loading = true);
-    await Future.delayed(const Duration(milliseconds: 800));
-    if (!mounted) return;
-    Navigator.pop(context);
-    showSnack(context, 'Profile updated.');
+    try {
+      await AuthService.instance.updateProfile(
+          name: _name.text, phone: _phone.text, program: _program, semester: _semester);
+      if (!mounted) return;
+      Navigator.pop(context);
+      showSnack(context, 'Profile updated.');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      showSnack(context, friendlyError(e), icon: Icons.error_rounded, color: AppColors.lost);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final user = MockData.currentUser;
+    final user = _user;
+    if (user == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Edit Profile')),
+        body: const Center(child: CircularProgressIndicator()),
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('Edit Profile')),
       body: ListView(
@@ -59,7 +102,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     elevation: 3,
                     child: InkWell(
                       customBorder: const CircleBorder(),
-                      onTap: () => showSnack(context, 'Photo upload arrives with the backend.',
+                      onTap: () => showSnack(context, 'Profile photos are coming soon.',
                           icon: Icons.photo_camera_rounded, color: AppColors.accent),
                       child: const Padding(
                         padding: EdgeInsets.all(9),
@@ -78,7 +121,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 TextFormField(
-                  initialValue: user.name,
+                  controller: _name,
                   decoration: const InputDecoration(
                       labelText: 'Full name', prefixIcon: Icon(Icons.person_rounded)),
                 ),
@@ -93,6 +136,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 ),
                 const SizedBox(height: 14),
                 TextFormField(
+                  controller: _phone,
                   decoration: const InputDecoration(
                       labelText: 'Phone (optional)',
                       helperText: 'Shared only after ownership is verified',

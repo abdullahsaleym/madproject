@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../../data/mock_data.dart';
 import '../../models/models.dart';
+import '../../services/chat_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/common.dart';
@@ -16,16 +16,25 @@ class ChatListScreen extends StatefulWidget {
 
 class _ChatListScreenState extends State<ChatListScreen> {
   String _q = '';
+  final _stream = ChatService.instance.mine();
 
   @override
   Widget build(BuildContext context) {
-    final chats = MockData.chats
+    return StreamBuilder<List<ChatThread>>(
+      stream: _stream,
+      builder: (context, snap) => _build(context, snap.data, loading: !snap.hasData),
+    );
+  }
+
+  Widget _build(BuildContext context, List<ChatThread>? data, {required bool loading}) {
+    final all = data ?? const <ChatThread>[];
+    final chats = all
         .where((c) =>
             _q.isEmpty ||
             c.otherUserName.toLowerCase().contains(_q) ||
             c.itemTitle.toLowerCase().contains(_q))
         .toList();
-    final online = MockData.chats.where((c) => c.online).toList();
+    final online = all.where((c) => c.online).toList();
 
     return Scaffold(
       body: ListView(
@@ -112,7 +121,12 @@ class _ChatListScreenState extends State<ChatListScreen> {
             child: Text('Conversations',
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
           ),
-          if (chats.isEmpty)
+          if (loading)
+            const Padding(
+              padding: EdgeInsets.all(32),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (chats.isEmpty)
             const EmptyState(
               icon: Icons.chat_bubble_outline_rounded,
               title: 'No conversations',

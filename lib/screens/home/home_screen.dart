@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
-import '../../data/mock_data.dart';
 import '../../models/models.dart';
+import '../../services/auth_service.dart';
+import '../../services/match_service.dart';
+import '../../services/notification_service.dart';
+import '../../services/report_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
 import '../browse/browse_screen.dart';
@@ -15,14 +18,71 @@ import '../shell/main_shell.dart';
 void _push(BuildContext context, Widget page) =>
     Navigator.push(context, MaterialPageRoute(builder: (_) => page));
 
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
   @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  final _user = AuthService.instance.currentUser;
+  final _unread = NotificationService.instance.unreadCount();
+  final _board = ReportService.instance.publicBoard();
+  final _mine = ReportService.instance.mine();
+  final _matches = MatchService.instance.myClaimable();
+  final _stories = ReportService.instance.stories();
+
+  @override
   Widget build(BuildContext context) {
-    final user = MockData.currentUser;
-    final unread = MockData.notifications.where((n) => !n.read).length;
-    final feed = MockData.recentFound.take(6).toList();
+    // One StreamBuilder per live source; each rebuilds only what it feeds.
+    return StreamBuilder<AppUser>(
+      stream: _user,
+      builder: (context, user) => StreamBuilder<int>(
+        stream: _unread,
+        builder: (context, unread) => StreamBuilder<List<Report>>(
+          stream: _mine,
+          builder: (context, mine) => StreamBuilder<List<Match>>(
+            stream: _matches,
+            builder: (context, matches) => StreamBuilder<List<Report>>(
+              stream: _board,
+              builder: (context, board) => StreamBuilder<List<SuccessStory>>(
+                stream: _stories,
+                builder: (context, stories) => _build(
+                  context,
+                  name: user.data?.name ?? AuthService.instance.firebaseUser?.displayName ?? '',
+                  unread: unread.data ?? 0,
+                  myReports: mine.data ?? const [],
+                  matches: (matches.data ?? const <Match>[])
+                      .where((m) => m.status == MatchStatus.pending)
+                      .toList(),
+                  feed: (board.data ?? const <Report>[])
+                      .where((r) =>
+                          r.type == ReportType.found &&
+                          r.userId != AuthService.instance.uid)
+                      .take(6)
+                      .toList(),
+                  stories: stories.data ?? const [],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _build(
+    BuildContext context, {
+    required String name,
+    required int unread,
+    required List<Report> myReports,
+    required List<Match> matches,
+    required List<Report> feed,
+    required List<SuccessStory> stories,
+  }) {
+    final reunited = myReports.where((r) => r.status == ReportStatus.resolved).length;
+    final top = matches.isEmpty ? null : matches.first;
 
     return ListView(
       padding: const EdgeInsets.only(bottom: 110),
@@ -38,14 +98,14 @@ class HomeScreen extends StatelessWidget {
                     padding: const EdgeInsets.all(2),
                     decoration: const BoxDecoration(
                         color: Colors.white, shape: BoxShape.circle),
-                    child: Avatar(user.name, radius: 22),
+                    child: Avatar(name.isEmpty ? '?' : name, radius: 22),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Hello, ${user.name.split(' ').first} 👋',
+                        Text('Hello, ${name.split(' ').first} 👋',
                             style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 20,
@@ -116,7 +176,7 @@ class HomeScreen extends StatelessWidget {
                 children: [
                   _Stat(
                     icon: Icons.inventory_2_rounded,
-                    value: '${MockData.myReports.length}',
+                    value: '${myReports.length}',
                     label: 'My reports',
                     color: AppColors.sky,
                     onTap: () => MainShell.of(context)?.goTo(1),
@@ -124,16 +184,17 @@ class HomeScreen extends StatelessWidget {
                   _divider(),
                   _Stat(
                     icon: Icons.auto_awesome_rounded,
-                    value: '${MockData.matches.length}',
+                    value: '${matches.length}',
                     label: 'Matches',
                     color: AppColors.ai,
-                    onTap: () =>
-                        _push(context, MatchesScreen(report: MockData.lostBackpack)),
+                    onTap: () => top == null
+                        ? MainShell.of(context)?.goTo(1)
+                        : _push(context, MatchesScreen(report: top.lostReport)),
                   ),
                   _divider(),
                   _Stat(
                     icon: Icons.celebration_rounded,
-                    value: '1',
+                    value: '$reunited',
                     label: 'Reunited',
                     color: AppColors.found,
                     onTap: () => MainShell.of(context)?.goTo(1),
@@ -151,10 +212,13 @@ class HomeScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _MatchBanner(
-                    onTap: () =>
-                        _push(context, MatchesScreen(report: MockData.lostBackpack))),
-                const SizedBox(height: 22),
+                if (top != null) ...[
+                  _MatchBanner(
+                      top: top,
+                      count: matches.where((m) => m.lostReport.reportId == top.lostReport.reportId).length,
+                      onTap: () => _push(context, MatchesScreen(report: top.lostReport))),
+                  const SizedBox(height: 22),
+                ],
                 Row(
                   children: [
                     Expanded(
@@ -240,7 +304,17 @@ class HomeScreen extends StatelessWidget {
         ),
         Transform.translate(
           offset: const Offset(0, -26),
-          child: SizedBox(
+          child: feed.isEmpty
+              ? const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 20),
+                  child: EmptyState(
+                    icon: Icons.inventory_2_outlined,
+                    title: 'No found items yet',
+                    message: 'Items people find on campus will show up here.',
+                    color: AppColors.found,
+                  ),
+                )
+              : SizedBox(
             height: 236,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
@@ -261,9 +335,10 @@ class HomeScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const SectionHeader('Reunited this week',
-                  icon: Icons.favorite_rounded, iconColor: AppColors.accent),
-              for (final s in MockData.stories)
+              if (stories.isNotEmpty)
+                const SectionHeader('Recently reunited',
+                    icon: Icons.favorite_rounded, iconColor: AppColors.accent),
+              for (final s in stories)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: _StoryCard(story: s),
@@ -333,12 +408,13 @@ class _Stat extends StatelessWidget {
 }
 
 class _MatchBanner extends StatelessWidget {
+  final Match top;
+  final int count;
   final VoidCallback onTap;
-  const _MatchBanner({required this.onTap});
+  const _MatchBanner({required this.top, required this.count, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    final top = MockData.matches.first;
     return Container(
       decoration: BoxDecoration(
         gradient: AppGradients.ai,
@@ -400,7 +476,8 @@ class _MatchBanner extends StatelessWidget {
                                   fontSize: 19,
                                   fontWeight: FontWeight.w900)),
                           const SizedBox(height: 4),
-                          Text('${MockData.matches.length} potential matches · tap to review',
+                          Text(
+                              '$count potential match${count == 1 ? '' : 'es'} · tap to review',
                               style: TextStyle(
                                   color: Colors.white.withValues(alpha: 0.85),
                                   fontSize: 12.5)),

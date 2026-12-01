@@ -1,0 +1,197 @@
+rules_version = '2';
+
+// FindBack security rules.
+// Collections: users, users/{uid}/notifications, reports, reports/{id}/photos,
+// reports/{id}/private/{details|verification}, matches, chats,
+// chats/{id}/messages, stories, flags.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function statusMove(from, to) {
+      return changed().hasOnly(['status'])
+        && resource.data.status == from
+        && request.resource.data.status == to;
+    }
+    function report(id) { return get(/databases/$(database)/documents/reports/$(id)).data; }
+    function reportExists(id) { return exists(/databases/$(database)/documents/reports/$(id)); }
+    // Owner, or someone the owner approved (claimant / reviewing finder).
+    function canViewPrivate(id) {
+      return report(id).userId == me() || me() in report(id).get('approvedViewers', []);
+    }
+
+    // ───────── Users (names are visible to signed-in users for chats)
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create, update, delete: if signedIn() && me() == uid;
+
+      match /notifications/{id} {
+        allow read, update, delete: if signedIn() && me() == uid;
+        // Anyone signed in may notify a user (match alerts, claims, messages).
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(
+               ['kind', 'title', 'body', 'time', 'read', 'reportId', 'chatId', 'matchId'])
+          && request.resource.data.read == false
+          && request.resource.data.title is string
+          && request.resource.data.title.size() < 200
+          && request.resource.data.body.size() < 1000;
+      }
+    }
+
+    // ───────── Reports (public board)
+    // Found items' description and photos are NOT in this document – they
+    // live in private/details and photos, readable only by approved people.
+    match /reports/{reportId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.userId == me()
+        && request.resource.data.status == 'open'
+        && request.resource.data.type in ['lost', 'found']
+        && request.resource.data.get('approvedViewers', []).size() == 0
+        // Found items never carry a public description or thumbnail.
+        && (request.resource.data.type == 'lost'
+            || (request.resource.data.get('description', '') == ''
+                && request.resource.data.get('thumbnail', null) == null))
+        && (request.resource.data.get('thumbnail', null) == null
+            || request.resource.data.thumbnail.size() < 60 * 1024);
+      allow update: if signedIn() && (
+        // Owner can edit everything except ownership and type; found items
+        // still may not expose a description or thumbnail publicly.
+        (resource.data.userId == me()
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.type == resource.data.type
+          && (resource.data.type == 'lost'
+              || (request.resource.data.get('description', '') == ''
+                  && request.resource.data.get('thumbnail', null) == null)))
+        // Other users may only advance the status through the match lifecycle.
+        || statusMove('open', 'matched')
+        || statusMove('matched', 'contactInitiated')
+        || statusMove('contactInitiated', 'resolved')
+      );
+      allow delete: if signedIn() && resource.data.userId == me();
+
+      // Compressed photos (one per document, Firestore's 1 MB limit applies).
+      // Lost items are public unless the owner hid them; found items are private.
+      match /photos/{index} {
+        allow read: if signedIn()
+          && ((report(reportId).type == 'lost' && !report(reportId).get('hidePhotos', false))
+              || canViewPrivate(reportId));
+        allow write: if signedIn()
+          && report(reportId).userId == me()
+          && request.resource.data.data is bytes
+          && request.resource.data.data.size() < 600 * 1024;
+        allow delete: if signedIn()
+          && (!reportExists(reportId) || report(reportId).userId == me());
+      }
+
+      // private/details: description + thumbnail (owner and approved viewers).
+      // private/verification: the expected answer (owner only – claims are
+      // checked against it by the match rules below).
+      match /private/{doc} {
+        allow read: if signedIn() && (
+          report(reportId).userId == me()
+          || (doc == 'details' && canViewPrivate(reportId)));
+        allow create, update: if signedIn() && report(reportId).userId == me();
+        allow delete: if signedIn()
+          && (!reportExists(reportId) || report(reportId).userId == me());
+      }
+    }
+
+    // ───────── Matches (one per claimant per found item)
+    // pending → answered (correct answer) → verified (finder approved) → resolved
+    match /matches/{matchId} {
+      function party() {
+        return me() == resource.data.lostUserId || me() == resource.data.foundUserId;
+      }
+      function expectedAnswer() {
+        return get(/databases/$(database)/documents/reports/$(resource.data.foundReportId)
+          /private/verification).data.answer;
+      }
+      function claimant() { return me() == resource.data.lostUserId; }
+      function finder() { return me() == resource.data.foundUserId; }
+
+      // `resource == null`: checking whether a pair was already matched must
+      // succeed for a match that doesn't exist yet.
+      allow get: if signedIn() && (resource == null || party());
+      allow list: if signedIn() && party();
+
+      allow create: if signedIn()
+        && (me() == request.resource.data.lostUserId || me() == request.resource.data.foundUserId)
+        && request.resource.data.status == 'pending'
+        && request.resource.data.attempts == 0
+        && matchId == request.resource.data.lostUserId + '_' + request.resource.data.foundReportId
+        && report(request.resource.data.lostReportId).userId == request.resource.data.lostUserId
+        && report(request.resource.data.foundReportId).userId == request.resource.data.foundUserId;
+
+      allow update: if signedIn() && party() && (
+        // Claimant: a wrong attempt only bumps the counter (max 3 per person).
+        (claimant()
+          && resource.data.status == 'pending'
+          && changed().hasOnly(['attempts'])
+          && request.resource.data.attempts == resource.data.attempts + 1
+          && resource.data.attempts < 3)
+        // Claimant: a correct answer (it must contain the finder's expected
+        // answer as a whole phrase) sends the claim to the finder for review.
+        || (claimant()
+          && resource.data.status == 'pending'
+          && resource.data.attempts < 3
+          && changed().hasOnly(['status', 'claimAnswer', 'answeredAt'])
+          && request.resource.data.status == 'answered'
+          && request.resource.data.claimAnswer.matches('.* ' + expectedAnswer() + ' .*'))
+        // Claimant: "not my item".
+        || (claimant()
+          && changed().hasOnly(['status'])
+          && resource.data.status == 'pending'
+          && request.resource.data.status == 'dismissed')
+        // Finder: approve or decline an answered claim.
+        || (finder()
+          && changed().hasOnly(['status', 'verifiedAt'])
+          && resource.data.status == 'answered'
+          && request.resource.data.status == 'verified')
+        || (finder()
+          && changed().hasOnly(['status', 'declinedAt'])
+          && resource.data.status == 'answered'
+          && request.resource.data.status == 'declined')
+        // Either side: item handed back.
+        || (changed().hasOnly(['status', 'resolvedAt'])
+          && resource.data.status == 'verified'
+          && request.resource.data.status == 'resolved')
+      );
+    }
+
+    // ───────── Chats (only after the finder approves a claim)
+    match /chats/{chatId} {
+      function inChat() { return me() in resource.data.participants; }
+
+      // `resource == null`: checking whether the chat exists yet must succeed.
+      allow get: if signedIn() && (resource == null || inChat());
+      allow list, update: if signedIn() && inChat();
+      allow create: if signedIn()
+        && me() in request.resource.data.participants
+        && get(/databases/$(database)/documents/matches/$(chatId)).data.status == 'verified';
+
+      match /messages/{messageId} {
+        function chat() { return get(/databases/$(database)/documents/chats/$(chatId)).data; }
+        allow read: if signedIn() && me() in chat().participants;
+        allow create: if signedIn()
+          && me() in chat().participants
+          && request.resource.data.senderId == me()
+          && request.resource.data.text is string
+          && request.resource.data.text.size() <= 2000;
+      }
+    }
+
+    // ───────── Public success stories
+    match /stories/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn();
+    }
+
+    // ───────── Moderation flags (write-only for users)
+    match /flags/{id} {
+      allow create: if signedIn() && request.resource.data.by == me();
+    }
+  }
+}

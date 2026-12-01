@@ -1,7 +1,13 @@
 import 'package:flutter/material.dart';
 
-import '../../data/mock_data.dart';
 import '../../models/models.dart';
+import '../../services/auth_service.dart';
+import '../../services/chat_service.dart';
+import '../../services/match_service.dart';
+import '../matches/claim_review_screen.dart';
+import '../matches/match_detail_screen.dart';
+import '../../services/notification_service.dart';
+import '../../services/report_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/common.dart';
@@ -17,33 +23,67 @@ class NotificationsScreen extends StatefulWidget {
 }
 
 class _NotificationsScreenState extends State<NotificationsScreen> {
-  late final List<AppNotification> _items = [...MockData.notifications]
-    ..sort((a, b) => b.time.compareTo(a.time));
-  final Set<AppNotification> _read = {};
+  final _service = NotificationService.instance;
+  late final Stream<List<AppNotification>> _stream = _service.mine();
+  List<AppNotification> _items = const [];
+  final Set<String> _dismissed = {};
 
-  bool _isRead(AppNotification n) => n.read || _read.contains(n);
+  bool _isRead(AppNotification n) => n.read;
 
   (IconData, Color) _style(NotificationKind k) => switch (k) {
         NotificationKind.match => (Icons.auto_awesome_rounded, AppColors.ai),
+        NotificationKind.claim => (Icons.fact_check_rounded, AppColors.warning),
         NotificationKind.verified => (Icons.verified_rounded, AppColors.found),
         NotificationKind.message => (Icons.chat_bubble_rounded, AppColors.sky),
         NotificationKind.expiry => (Icons.hourglass_bottom_rounded, AppColors.warning),
       };
 
-  void _open(AppNotification n) {
-    setState(() => _read.add(n));
-    final Widget page = switch (n.kind) {
-      NotificationKind.match => MatchesScreen(report: MockData.lostBackpack),
-      NotificationKind.message => ChatScreen(thread: MockData.chats.first),
-      NotificationKind.verified => ChatScreen(thread: MockData.chats[1]),
-      NotificationKind.expiry =>
-        ReportDetailScreen(report: MockData.lostKeys, isMine: true),
-    };
-    Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+  Future<void> _open(AppNotification n) async {
+    if (!n.read) _service.markRead(n.id).ignore();
+    Widget? page;
+    final uid = AuthService.instance.uid;
+    if (n.matchId.isNotEmpty && n.chatId.isEmpty) {
+      final m = await MatchService.instance.get(n.matchId);
+      if (m != null) {
+        page = m.foundReport.userId == uid
+            ? ClaimReviewScreen(match: m)
+            : MatchDetailScreen(match: m);
+      }
+    } else if (n.chatId.isNotEmpty) {
+      final thread = await ChatService.instance.get(n.chatId);
+      if (thread != null) page = ChatScreen(thread: thread);
+    } else if (n.reportId.isNotEmpty) {
+      final report = await ReportService.instance.get(n.reportId);
+      if (report != null) {
+        final mine = report.userId == uid;
+        page = n.kind == NotificationKind.match && report.type == ReportType.lost && mine
+            ? MatchesScreen(report: report)
+            : ReportDetailScreen(report: report, isMine: mine);
+      }
+    }
+    if (!mounted) return;
+    if (page == null) {
+      showSnack(context, 'That item is no longer available.',
+          icon: Icons.info_rounded, color: AppColors.warning);
+      return;
+    }
+    Navigator.push(context, MaterialPageRoute(builder: (_) => page!));
   }
 
   @override
   Widget build(BuildContext context) {
+    return StreamBuilder<List<AppNotification>>(
+      stream: _stream,
+      builder: (context, snap) {
+        _items = (snap.data ?? const <AppNotification>[])
+            .where((n) => !_dismissed.contains(n.id))
+            .toList();
+        return _build(context);
+      },
+    );
+  }
+
+  Widget _build(BuildContext context) {
     final today = _items
         .where((n) => DateTime.now().difference(n.time).inHours < 24)
         .toList();
@@ -63,7 +103,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         ),
         actions: [
           TextButton.icon(
-            onPressed: unread == 0 ? null : () => setState(() => _read.addAll(_items)),
+            onPressed: unread == 0 ? null : () => _service.markAllRead(_items),
             icon: const Icon(Icons.done_all_rounded, size: 18),
             label: const Text('Read all'),
           ),
@@ -109,7 +149,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Dismissible(
-        key: ObjectKey(n),
+        key: ValueKey(n.id),
         direction: DismissDirection.endToStart,
         background: Container(
           alignment: Alignment.centerRight,
@@ -120,7 +160,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           ),
           child: const Icon(Icons.delete_rounded, color: Colors.white),
         ),
-        onDismissed: (_) => setState(() => _items.remove(n)),
+        onDismissed: (_) {
+          setState(() => _dismissed.add(n.id));
+          _service.delete(n.id).ignore();
+        },
         child: SoftCard(
           onTap: () => _open(n),
           shadowColor: color,

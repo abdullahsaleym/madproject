@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../main.dart';
+import '../../services/auth_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_logo.dart';
 import '../../widgets/common.dart';
@@ -15,16 +16,30 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
+  final _email = TextEditingController();
+  final _password = TextEditingController();
   bool _obscure = true;
   bool _remember = true;
   bool _loading = false;
 
+  @override
+  void dispose() {
+    _email.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
   Future<void> _login() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _loading = true);
-    // TODO: Firebase Authentication sign-in
-    await Future.delayed(const Duration(milliseconds: 900));
-    if (mounted) Navigator.pushReplacementNamed(context, Routes.home);
+    try {
+      await AuthService.instance.signIn(_email.text, _password.text);
+      if (mounted) Navigator.pushReplacementNamed(context, Routes.home);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      showSnack(context, friendlyError(e), icon: Icons.error_rounded, color: AppColors.lost);
+    }
   }
 
   @override
@@ -68,6 +83,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         TextFormField(
+                          controller: _email,
                           keyboardType: TextInputType.emailAddress,
                           decoration: const InputDecoration(
                             labelText: 'University email',
@@ -78,7 +94,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                         const SizedBox(height: 14),
                         TextFormField(
+                          controller: _password,
                           obscureText: _obscure,
+                          onFieldSubmitted: (_) => _login(),
                           decoration: InputDecoration(
                             labelText: 'Password',
                             prefixIcon: const Icon(Icons.lock_rounded),
@@ -118,25 +136,6 @@ class _LoginScreenState extends State<LoginScreen> {
                           icon: Icons.login_rounded,
                           loading: _loading,
                           onPressed: _login,
-                        ),
-                        const SizedBox(height: 18),
-                        const Row(
-                          children: [
-                            Expanded(child: Divider()),
-                            Padding(
-                              padding: EdgeInsets.symmetric(horizontal: 12),
-                              child: Text('or',
-                                  style: TextStyle(color: AppColors.textSecondary)),
-                            ),
-                            Expanded(child: Divider()),
-                          ],
-                        ),
-                        const SizedBox(height: 18),
-                        OutlinedButton.icon(
-                          onPressed: () =>
-                              Navigator.pushReplacementNamed(context, Routes.home),
-                          icon: const Icon(Icons.explore_rounded, color: AppColors.ai),
-                          label: const Text('Explore as demo user'),
                         ),
                       ],
                     ),

@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../../models/models.dart';
+import '../../services/auth_service.dart';
+import '../../services/chat_service.dart';
+import '../../services/match_service.dart';
+import '../../services/matching.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/common.dart';
+import '../chat/chat_screen.dart';
 import '../verification/verification_screen.dart';
 
 /// Side-by-side comparison with an explainable score breakdown.
@@ -17,28 +22,35 @@ class MatchDetailScreen extends StatelessWidget {
     'Brand': Icons.sell_rounded,
     'Features': Icons.fingerprint_rounded,
     'Description': Icons.notes_rounded,
+    'Location': Icons.place_rounded,
+    'Time': Icons.schedule_rounded,
   };
 
   @override
   Widget build(BuildContext context) {
+    // Follow the claim live (answered → approved/declined by the finder).
+    return StreamBuilder<Match?>(
+      stream: MatchService.instance.watch(match.matchId),
+      initialData: match,
+      builder: (context, snap) => _build(context, snap.data ?? match),
+    );
+  }
+
+  Widget _build(BuildContext context, Match match) {
     final lost = match.lostReport;
     final found = match.foundReport;
-    final distinctive = lost.cat.distinctive;
-    final weights = distinctive
-        ? const {
-            'Category': '0.20',
-            'Color': '0.20',
-            'Brand': '0.20',
-            'Features': '0.25',
-            'Description': '0.15'
-          }
-        : const {
-            'Category': '0.25',
-            'Color': '0.10',
-            'Brand': '0.10',
-            'Features': '0.15',
-            'Description': '0.40'
-          };
+    final kindNote = switch (lost.cat.kind) {
+      ItemKind.distinctive =>
+        'Weighted for visually distinctive items – appearance counts most.',
+      ItemKind.lookalike =>
+        'Weighted for look-alike items – place and time count as much as appearance.',
+      ItemKind.generic =>
+        'Weighted for generic items – description, place and time count most.',
+    };
+    final weights = {
+      for (final e in MatchScorer.weightsFor(lost.cat).entries)
+        e.key: e.value.toStringAsFixed(2),
+    };
     final c = ScoreRing.colorFor(match.finalScore);
 
     return Scaffold(
@@ -48,7 +60,7 @@ class MatchDetailScreen extends StatelessWidget {
           IconButton(
             tooltip: 'Flag listing',
             icon: const Icon(Icons.flag_rounded, color: AppColors.lost),
-            onPressed: () => showFlagSheet(context),
+            onPressed: () => showFlagSheet(context, reportId: found.reportId),
           ),
         ],
       ),
@@ -103,12 +115,7 @@ class MatchDetailScreen extends StatelessWidget {
                           const Text('Overall match score',
                               style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
                           const SizedBox(height: 4),
-                          Text(
-                            distinctive
-                                ? 'Weighted for visually distinctive items – photo features count more.'
-                                : 'Weighted for generic items – description, place and time count more.',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
+                          Text(kindNote, style: Theme.of(context).textTheme.bodySmall),
                         ],
                       ),
                     ),
@@ -136,6 +143,16 @@ class MatchDetailScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
+          // The found item's features would hint at the verification answer,
+          // so they only show once the finder has approved the claim.
+          if (!match.approved)
+            const NoticeBanner(
+              icon: Icons.lock_rounded,
+              color: AppColors.ai,
+              text: 'The found item’s photos and details stay hidden until the finder approves '
+                  'your claim – so nobody can copy them to make a fake claim.',
+            )
+          else
           SoftCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -166,31 +183,74 @@ class MatchDetailScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          const NoticeBanner(
-            icon: Icons.lock_rounded,
-            color: AppColors.primary,
-            text: 'Contact details stay hidden until you answer the finder’s verification question.',
-          ),
-          const SizedBox(height: 22),
-          GradientButton(
-            gradient: AppGradients.found,
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => VerificationScreen(match: match)),
+          if (match.status == MatchStatus.pending) ...[
+            const NoticeBanner(
+              icon: Icons.lock_rounded,
+              color: AppColors.primary,
+              text:
+                  'Contact details stay hidden until you answer the finder’s verification question.',
             ),
-            icon: Icons.verified_user_rounded,
-            label: 'Claim & Verify Ownership',
-          ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: () {
-              Navigator.pop(context);
-              showSnack(context, 'Match dismissed. We’ll keep looking.',
-                  icon: Icons.search_rounded, color: AppColors.sky);
-            },
-            icon: const Icon(Icons.close_rounded, color: AppColors.lost),
-            label: const Text('Not my item'),
-          ),
+            const SizedBox(height: 22),
+            GradientButton(
+              gradient: AppGradients.found,
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => VerificationScreen(match: match)),
+              ),
+              icon: Icons.verified_user_rounded,
+              label: 'Claim & Verify Ownership',
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final messenger = ScaffoldMessenger.of(context);
+                Navigator.pop(context);
+                try {
+                  await MatchService.instance.dismiss(match);
+                  messenger.showSnackBar(const SnackBar(
+                      content: Text('Match dismissed. We’ll keep looking.')));
+                } catch (e) {
+                  messenger.showSnackBar(SnackBar(content: Text(friendlyError(e))));
+                }
+              },
+              icon: const Icon(Icons.close_rounded, color: AppColors.lost),
+              label: const Text('Not my item'),
+            ),
+          ] else if (match.status == MatchStatus.answered) ...[
+            const NoticeBanner(
+              icon: Icons.hourglass_top_rounded,
+              color: AppColors.warning,
+              text: 'Your answer was correct. The finder is now reviewing your claim – '
+                  'you’ll be notified and the chat opens when they approve.',
+            ),
+          ] else if (match.status == MatchStatus.declined) ...[
+            const NoticeBanner(
+              icon: Icons.block_rounded,
+              color: AppColors.lost,
+              text: 'The finder didn’t confirm this claim. If you think that’s a mistake, '
+                  'contact campus security.',
+            ),
+          ] else ...[
+            NoticeBanner(
+              icon: Icons.verified_rounded,
+              color: AppColors.found,
+              text: match.status == MatchStatus.resolved
+                  ? 'This item has been returned. 🎉'
+                  : 'Claim approved – chat with the finder to arrange the hand-back.',
+            ),
+            const SizedBox(height: 22),
+            GradientButton(
+              gradient: AppGradients.found,
+              onPressed: () async {
+                final thread = await ChatService.instance.openForMatch(match);
+                if (!context.mounted) return;
+                Navigator.push(
+                    context, MaterialPageRoute(builder: (_) => ChatScreen(thread: thread)));
+              },
+              icon: Icons.chat_bubble_rounded,
+              label: 'Open Chat',
+            ),
+          ],
         ],
       ),
     );
@@ -215,7 +275,7 @@ class _Side extends StatelessWidget {
             child: Stack(
               children: [
                 Positioned.fill(
-                    child: ItemThumb(report: report, size: double.infinity, radius: 14)),
+                    child: ItemThumb(report: report, size: double.infinity, radius: 14, full: true)),
                 Positioned(top: 8, left: 8, child: TypePill(report.type)),
               ],
             ),

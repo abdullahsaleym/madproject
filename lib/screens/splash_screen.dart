@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../main.dart';
+import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_logo.dart';
 
@@ -21,7 +22,10 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
   void initState() {
     super.initState();
     Future.delayed(const Duration(milliseconds: 2400), () {
-      if (mounted) Navigator.pushReplacementNamed(context, Routes.onboarding);
+      if (!mounted) return;
+      // Signed-in users skip onboarding and go straight home.
+      Navigator.pushReplacementNamed(
+          context, AuthService.instance.signedIn ? Routes.home : Routes.onboarding);
     });
   }
 

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../main.dart';
+import '../../services/auth_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
 
@@ -13,6 +14,8 @@ class RegisterScreen extends StatefulWidget {
 
 class _RegisterScreenState extends State<RegisterScreen> {
   final _formKey = GlobalKey<FormState>();
+  final _name = TextEditingController();
+  final _email = TextEditingController();
   final _password = TextEditingController();
   bool _agree = false;
   bool _obscure = true;
@@ -26,6 +29,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   @override
   void dispose() {
+    _name.dispose();
+    _email.dispose();
     _password.dispose();
     super.dispose();
   }
@@ -48,9 +53,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
       return;
     }
     setState(() => _loading = true);
-    // TODO: Firebase Authentication sign-up + create users/{uid} doc
-    await Future.delayed(const Duration(milliseconds: 900));
-    if (mounted) Navigator.pushNamedAndRemoveUntil(context, Routes.home, (_) => false);
+    try {
+      await AuthService.instance.register(
+          name: _name.text, email: _email.text, password: _password.text);
+      if (mounted) {
+        Navigator.pushNamedAndRemoveUntil(context, Routes.home, (_) => false);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      showSnack(context, friendlyError(e), icon: Icons.error_rounded, color: AppColors.lost);
+    }
   }
 
   @override
@@ -97,6 +110,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
               ),
               const SizedBox(height: 24),
               TextFormField(
+                controller: _name,
                 decoration: const InputDecoration(
                   labelText: 'Full name',
                   prefixIcon: Icon(Icons.person_rounded),
@@ -105,6 +119,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
               ),
               const SizedBox(height: 14),
               TextFormField(
+                controller: _email,
                 keyboardType: TextInputType.emailAddress,
                 decoration: const InputDecoration(
                   labelText: 'University email',

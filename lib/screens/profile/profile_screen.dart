@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
-import '../../data/mock_data.dart';
 import '../../main.dart';
+import '../../models/models.dart';
+import '../../services/auth_service.dart';
+import '../../services/notification_service.dart';
+import '../../services/report_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/app_logo.dart';
@@ -22,9 +25,44 @@ class ProfileScreen extends StatelessWidget {
     (Icons.emoji_events_rounded, AppColors.textSecondary, 'Campus hero'),
   ];
 
+  static const _levels = [(0, 'Newcomer'), (50, 'Helper'), (150, 'Campus Hero'), (300, 'Legend')];
+
   @override
   Widget build(BuildContext context) {
-    final user = MockData.currentUser;
+    return StreamBuilder<AppUser>(
+      stream: AuthService.instance.currentUser,
+      builder: (context, user) => StreamBuilder<List<Report>>(
+        stream: ReportService.instance.mine(),
+        builder: (context, reports) => StreamBuilder<int>(
+          stream: NotificationService.instance.unreadCount(),
+          builder: (context, unread) => user.hasData
+              ? _build(context, user.data!, reports.data ?? const [], unread.data ?? 0)
+              : const Center(child: CircularProgressIndicator()),
+        ),
+      ),
+    );
+  }
+
+  Widget _build(BuildContext context, AppUser user, List<Report> reports, int unread) {
+    final lost = reports.where((r) => r.type == ReportType.lost).length;
+    final found = reports.length - lost;
+    final reunited = reports.where((r) => r.status == ReportStatus.resolved).length;
+    final verified = reports.any((r) => r.status.stage >= 2 && r.status != ReportStatus.closed);
+    // Karma rewards finders most: a found report helps someone else.
+    final karma = lost * 5 + found * 20 + reunited * 30;
+    final level = _levels.lastIndexWhere((l) => karma >= l.$1);
+    final next = level + 1 < _levels.length ? _levels[level + 1] : null;
+    final progress = next == null
+        ? 1.0
+        : (karma - _levels[level].$1) / (next.$1 - _levels[level].$1);
+    final unlocked = [
+      reports.isNotEmpty,
+      found > 0,
+      reunited > 0,
+      verified,
+      karma >= 150,
+    ];
+
     return ListView(
       padding: const EdgeInsets.only(bottom: 120),
       children: [
@@ -65,7 +103,8 @@ class ProfileScreen extends StatelessWidget {
               Wrap(
                 spacing: 6,
                 children: [
-                  _glassPill(Icons.school_rounded, user.department),
+                  if (user.department.isNotEmpty)
+                    _glassPill(Icons.school_rounded, user.department),
                   _glassPill(Icons.calendar_month_rounded,
                       'Since ${formatDate(user.createdAt)}'),
                 ],
@@ -82,12 +121,12 @@ class ProfileScreen extends StatelessWidget {
               children: [
                 SoftCard(
                   padding: const EdgeInsets.symmetric(vertical: 16),
-                  child: const Row(
+                  child: Row(
                     children: [
-                      _Stat('2', 'Lost', AppColors.lost),
-                      _Stat('2', 'Found', AppColors.found),
-                      _Stat('1', 'Reunited', AppColors.ai),
-                      _Stat('120', 'Karma', AppColors.amber),
+                      _Stat('$lost', 'Lost', AppColors.lost),
+                      _Stat('$found', 'Found', AppColors.found),
+                      _Stat('$reunited', 'Reunited', AppColors.ai),
+                      _Stat('$karma', 'Karma', AppColors.amber),
                     ],
                   ),
                 ),
@@ -104,27 +143,30 @@ class ProfileScreen extends StatelessWidget {
                           const IconBox(Icons.military_tech_rounded,
                               color: AppColors.amber, size: 44, filled: true),
                           const SizedBox(width: 12),
-                          const Expanded(
+                          Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('Level 3 · Helper',
-                                    style: TextStyle(
+                                Text('Level ${level + 1} · ${_levels[level].$2}',
+                                    style: const TextStyle(
                                         fontWeight: FontWeight.w900, fontSize: 16)),
-                                Text('80 karma to reach Campus Hero',
-                                    style: TextStyle(
+                                Text(
+                                    next == null
+                                        ? 'Top level reached – thank you!'
+                                        : '${next.$1 - karma} karma to reach ${next.$2}',
+                                    style: const TextStyle(
                                         fontSize: 12, color: AppColors.textSecondary)),
                               ],
                             ),
                           ),
-                          Text('60%',
+                          Text('${(progress * 100).round()}%',
                               style: TextStyle(
                                   fontWeight: FontWeight.w900,
                                   color: Color.lerp(AppColors.amber, Colors.black, 0.2))),
                         ],
                       ),
                       const SizedBox(height: 12),
-                      const GradientBar(value: 0.6, color: AppColors.amber, height: 10),
+                      GradientBar(value: progress, color: AppColors.amber, height: 10),
                       const SizedBox(height: 16),
                       SizedBox(
                         height: 74,
@@ -134,7 +176,7 @@ class ProfileScreen extends StatelessWidget {
                           separatorBuilder: (_, _) => const SizedBox(width: 10),
                           itemBuilder: (_, i) {
                             final b = _badges[i];
-                            final locked = i == _badges.length - 1;
+                            final locked = !unlocked[i];
                             return SizedBox(
                               width: 72,
                               child: Column(
@@ -164,7 +206,7 @@ class ProfileScreen extends StatelessWidget {
                   MenuItemData(Icons.person_rounded, AppColors.primary, 'Edit profile',
                       onTap: () => _push(context, const EditProfileScreen())),
                   MenuItemData(Icons.notifications_rounded, AppColors.accent, 'Notifications',
-                      subtitle: '${MockData.notifications.where((n) => !n.read).length} unread',
+                      subtitle: '$unread unread',
                       onTap: () => _push(context, const NotificationsScreen())),
                   MenuItemData(Icons.settings_rounded, AppColors.sky, 'Settings',
                       onTap: () => _push(context, const SettingsScreen())),
@@ -180,7 +222,7 @@ class ProfileScreen extends StatelessWidget {
                             context: context,
                             applicationName: 'FindBack',
                             applicationIcon: const AppLogo(size: 48, shadow: false),
-                            applicationVersion: '0.2.0 (UI prototype)',
+                            applicationVersion: '1.0.0',
                             applicationLegalese: 'Bahria University Islamabad – MAD BS-IT 6',
                           )),
                 ]),
@@ -236,8 +278,11 @@ class ProfileScreen extends StatelessWidget {
           FilledButton(
             style: FilledButton.styleFrom(
                 backgroundColor: AppColors.danger, minimumSize: const Size(100, 44)),
-            onPressed: () =>
-                Navigator.of(context).pushNamedAndRemoveUntil(Routes.login, (_) => false),
+            onPressed: () async {
+              await AuthService.instance.signOut();
+              if (!context.mounted) return;
+              Navigator.of(context).pushNamedAndRemoveUntil(Routes.login, (_) => false);
+            },
             child: const Text('Log out'),
           ),
         ],

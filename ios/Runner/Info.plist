@@ -8,6 +8,10 @@
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
 	<string>Findback</string>
+	<key>NSCameraUsageDescription</key>
+	<string>FindBack uses the camera to photograph lost or found items.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>FindBack lets you choose photos of lost or found items.</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

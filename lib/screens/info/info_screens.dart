@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../services/auth_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
 
@@ -265,11 +266,13 @@ class ChangePasswordScreen extends StatefulWidget {
 
 class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
   final _formKey = GlobalKey<FormState>();
+  final _current = TextEditingController();
   final _new = TextEditingController();
   bool _loading = false;
 
   @override
   void dispose() {
+    _current.dispose();
     _new.dispose();
     super.dispose();
   }
@@ -277,10 +280,16 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _loading = true);
-    await Future.delayed(const Duration(milliseconds: 900));
-    if (!mounted) return;
-    Navigator.pop(context);
-    showSnack(context, 'Password updated successfully.');
+    try {
+      await AuthService.instance.changePassword(_current.text, _new.text);
+      if (!mounted) return;
+      Navigator.pop(context);
+      showSnack(context, 'Password updated successfully.');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      showSnack(context, friendlyError(e), icon: Icons.error_rounded, color: AppColors.lost);
+    }
   }
 
   @override
@@ -297,6 +306,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               TextFormField(
+                controller: _current,
                 obscureText: true,
                 decoration: const InputDecoration(
                     labelText: 'Current password', prefixIcon: Icon(Icons.lock_rounded)),

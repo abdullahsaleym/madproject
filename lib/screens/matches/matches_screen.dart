@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../../data/mock_data.dart';
 import '../../models/models.dart';
+import '../../services/auth_service.dart';
+import '../../services/match_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
 import 'match_detail_screen.dart';
@@ -17,14 +18,33 @@ class MatchesScreen extends StatefulWidget {
 
 class _MatchesScreenState extends State<MatchesScreen> {
   double _min = 0;
+  late final Stream<List<Match>> _stream =
+      MatchService.instance.forLostReport(widget.report.reportId);
 
   @override
   Widget build(BuildContext context) {
+    return StreamBuilder<List<Match>>(
+      stream: _stream,
+      builder: (context, snap) {
+        if (snap.hasError) {
+          return Scaffold(
+            appBar: AppBar(),
+            body: EmptyState(
+              icon: Icons.error_rounded,
+              title: 'Couldn’t load matches',
+              message: friendlyError(snap.error!),
+              color: AppColors.lost,
+            ),
+          );
+        }
+        return _build(context, snap.data, loading: !snap.hasData);
+      },
+    );
+  }
+
+  Widget _build(BuildContext context, List<Match>? data, {required bool loading}) {
     final report = widget.report;
-    final all = MockData.matches
-        .where((m) => m.lostReport.reportId == report.reportId)
-        .toList()
-      ..sort((a, b) => b.finalScore.compareTo(a.finalScore));
+    final all = data ?? const <Match>[];
     final matches = all.where((m) => m.finalScore >= _min).toList();
 
     return Scaffold(
@@ -110,7 +130,12 @@ class _MatchesScreenState extends State<MatchesScreen> {
                   ],
                 ),
                 const SizedBox(height: 16),
-                if (matches.isEmpty)
+                if (loading)
+                  const Padding(
+                    padding: EdgeInsets.all(32),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else if (matches.isEmpty)
                   const EmptyState(
                     icon: Icons.manage_search_rounded,
                     title: 'No matches at this level',
@@ -210,8 +235,11 @@ class _MatchCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Pill(ScoreRing.labelFor(match.finalScore),
-                        color: c, icon: Icons.bolt_rounded),
+                    match.status == MatchStatus.pending
+                        ? Pill(ScoreRing.labelFor(match.finalScore),
+                            color: c, icon: Icons.bolt_rounded)
+                        : const Pill('Verified',
+                            color: AppColors.found, icon: Icons.verified_rounded),
                     const SizedBox(height: 6),
                     Text(f.title,
                         maxLines: 1,
@@ -223,7 +251,10 @@ class _MatchCard extends StatelessWidget {
                         Icon(Icons.place_rounded, size: 13, color: f.cat.color),
                         const SizedBox(width: 2),
                         Expanded(
-                          child: Text('${f.locationLabel} · ${f.aiExtractedData.color}',
+                          child: Text(
+                              match.approved
+                                  ? '${f.locationLabel} · ${f.aiExtractedData.color}'
+                                  : f.locationLabel,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: Theme.of(context).textTheme.bodySmall),

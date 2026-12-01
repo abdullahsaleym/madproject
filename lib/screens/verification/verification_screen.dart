@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
-import '../../data/mock_data.dart';
 import '../../models/models.dart';
+import '../../services/auth_service.dart';
+import '../../services/match_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
-import '../chat/chat_screen.dart';
 
 enum _State { asking, checking, success, failed }
 
@@ -19,10 +19,17 @@ class VerificationScreen extends StatefulWidget {
 }
 
 class _VerificationScreenState extends State<VerificationScreen> {
-  static const _maxAttempts = 3;
+  static const _maxAttempts = MatchService.maxAttempts;
   final _answer = TextEditingController();
   _State _state = _State.asking;
-  int _attemptsLeft = _maxAttempts;
+  late int _attemptsLeft = _maxAttempts - widget.match.attempts;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_attemptsLeft <= 0) _state = _State.failed;
+  }
 
   @override
   void dispose() {
@@ -32,19 +39,27 @@ class _VerificationScreenState extends State<VerificationScreen> {
 
   Future<void> _submit() async {
     if (_answer.text.trim().isEmpty) return;
-    setState(() => _state = _State.checking);
-    await Future.delayed(const Duration(milliseconds: 1200));
-    if (!mounted) return;
-    // Demo rule: any answer mentioning "keychain" (or "red") passes.
-    final ok = RegExp('keychain|red', caseSensitive: false).hasMatch(_answer.text);
     setState(() {
-      if (ok) {
-        _state = _State.success;
-      } else {
-        _attemptsLeft--;
-        _state = _State.failed;
-      }
+      _state = _State.checking;
+      _error = null;
     });
+    try {
+      await MatchService.instance.answer(widget.match, _answer.text);
+      if (!mounted) return;
+      setState(() => _state = _State.success);
+    } on WrongAnswer catch (w) {
+      if (!mounted) return;
+      setState(() {
+        _attemptsLeft = w.attemptsLeft;
+        _state = _State.failed;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = friendlyError(e);
+        _state = _State.asking;
+      });
+    }
   }
 
   @override
@@ -152,11 +167,12 @@ class _VerificationScreenState extends State<VerificationScreen> {
           decoration: InputDecoration(
             hintText: 'Type your answer',
             prefixIcon: const Icon(Icons.edit_rounded),
-            errorText: failed
-                ? (locked
-                    ? 'Too many attempts. A manual review has been requested.'
-                    : 'That doesn’t match. Try again.')
-                : null,
+            errorText: _error ??
+                (failed
+                    ? (locked
+                        ? 'Too many attempts. Please contact the finder through campus security.'
+                        : 'That doesn’t match. Try again.')
+                    : null),
           ),
           onSubmitted: (_) => _submit(),
         ),
@@ -177,7 +193,7 @@ class _VerificationScreenState extends State<VerificationScreen> {
                 ),
               ),
             const Spacer(),
-            Text('Hint: what’s on the zip?', style: Theme.of(context).textTheme.bodySmall),
+            Text('$_attemptsLeft left', style: Theme.of(context).textTheme.bodySmall),
           ],
         ),
         const SizedBox(height: 24),
@@ -192,7 +208,6 @@ class _VerificationScreenState extends State<VerificationScreen> {
   }
 
   Widget _success(BuildContext context) {
-    final thread = MockData.chats.first;
     const confetti = [
       (AppColors.accent, -120.0, -40.0, 14.0),
       (AppColors.amber, 110.0, -60.0, 10.0),
@@ -241,45 +256,38 @@ class _VerificationScreenState extends State<VerificationScreen> {
               ],
             ),
           ),
-          Text('Ownership verified!', style: Theme.of(context).textTheme.headlineMedium),
+          Text('Answer accepted!', style: Theme.of(context).textTheme.headlineMedium),
           const SizedBox(height: 8),
           const Text(
-            'You can now chat with the finder to arrange a hand-back.',
+            'The finder will now review your claim. You’ll get a notification and the '
+            'chat opens as soon as they approve.',
             textAlign: TextAlign.center,
             style: TextStyle(color: AppColors.textSecondary, fontSize: 15),
           ),
           const SizedBox(height: 24),
-          SoftCard(
-            padding: const EdgeInsets.all(14),
-            shadowColor: AppColors.found,
+          const SoftCard(
+            padding: EdgeInsets.all(14),
+            shadowColor: AppColors.warning,
             child: Row(
               children: [
-                Avatar(thread.otherUserName, radius: 24, online: thread.online),
-                const SizedBox(width: 12),
+                IconBox(Icons.hourglass_top_rounded, color: AppColors.warning, size: 44),
+                SizedBox(width: 12),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(thread.otherUserName,
-                          style: const TextStyle(fontWeight: FontWeight.w800)),
-                      const Text('Finder · contact unlocked',
-                          style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                    ],
+                  child: Text(
+                    'Your lost report is now visible to the finder so they can check '
+                    'it really is yours.',
+                    style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
                   ),
                 ),
-                const IconBox(Icons.lock_open_rounded, color: AppColors.found, size: 38),
               ],
             ),
           ),
           const Spacer(),
           GradientButton(
             gradient: AppGradients.found,
-            onPressed: () => Navigator.pushReplacement(
-              context,
-              MaterialPageRoute(builder: (_) => ChatScreen(thread: thread)),
-            ),
-            icon: Icons.chat_bubble_rounded,
-            label: 'Start Chat',
+            onPressed: () => Navigator.pop(context),
+            icon: Icons.check_rounded,
+            label: 'Done',
           ),
         ],
       ),

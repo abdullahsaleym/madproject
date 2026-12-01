@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
-import '../../data/mock_data.dart';
 import '../../models/models.dart';
+import '../../services/auth_service.dart';
+import '../../services/match_service.dart';
+import '../../services/report_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/common.dart';
+import '../matches/claim_review_screen.dart';
 import '../matches/match_detail_screen.dart';
 import '../matches/matches_screen.dart';
 import '../report/report_form_screen.dart';
@@ -23,13 +26,39 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
   int _photo = 0;
   bool _saved = false;
 
+  // Live report, with private details filled in when this user may see them.
+  late final Stream<Report?> _live = ReportService.instance
+      .watch(widget.report.reportId)
+      .asyncMap((r) => r == null ? null : ReportService.instance.withDetails(r));
+
+  /// My lost report → its matches; my found report → claims on it.
+  late final Stream<List<Match>>? _matches = !widget.isMine
+      ? null
+      : widget.report.type == ReportType.lost
+          ? MatchService.instance.forLostReport(widget.report.reportId)
+          : MatchService.instance.forFoundReport(widget.report.reportId);
+
   @override
   Widget build(BuildContext context) {
-    final r = widget.report;
+    // Follow live changes (status, edits) to the report while it's open.
+    return StreamBuilder<Report?>(
+      stream: _live,
+      initialData: widget.report,
+      builder: (context, snap) {
+        final r = snap.data ?? widget.report;
+        return StreamBuilder<List<Match>>(
+          stream: _matches,
+          builder: (context, m) => _build(context, r, m.data ?? const []),
+        );
+      },
+    );
+  }
+
+  Widget _build(BuildContext context, Report r, List<Match> matches) {
+    final matchCount = matches.length;
+    final hidden = r.detailsHiddenFor(AuthService.instance.uid);
     final cat = r.cat;
     final daysLeft = r.expiresAt.difference(DateTime.now()).inDays;
-    final matchCount =
-        MockData.matches.where((m) => m.lostReport.reportId == r.reportId).length;
 
     return Scaffold(
       body: CustomScrollView(
@@ -58,7 +87,8 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
               _circleBtn(Icons.share_rounded, () => _share(context)),
               const SizedBox(width: 6),
               if (!widget.isMine)
-                _circleBtn(Icons.flag_rounded, () => showFlagSheet(context)),
+                _circleBtn(
+                    Icons.flag_rounded, () => showFlagSheet(context, reportId: r.reportId)),
               const SizedBox(width: 10),
             ],
             flexibleSpace: FlexibleSpaceBar(
@@ -66,11 +96,15 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                 fit: StackFit.expand,
                 children: [
                   PageView.builder(
-                    itemCount: r.photoCount,
+                    itemCount: r.slideCount,
                     onPageChanged: (i) => setState(() => _photo = i),
-                    itemBuilder: (_, _) =>
-                        ItemThumb(
-                            report: r, size: double.infinity, radius: 0, showSwatch: false),
+                    itemBuilder: (_, i) => ItemThumb(
+                        report: r,
+                        size: double.infinity,
+                        radius: 0,
+                        showSwatch: false,
+                        photoIndex: i,
+                        full: true),
                   ),
                   Positioned(
                     bottom: 20,
@@ -89,7 +123,7 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                               const Icon(Icons.photo_library_rounded,
                                   size: 14, color: Colors.white),
                               const SizedBox(width: 5),
-                              Text('${_photo + 1}/${r.photoCount}',
+                              Text('${_photo + 1}/${r.slideCount}',
                                   style: const TextStyle(
                                       color: Colors.white,
                                       fontSize: 12,
@@ -98,7 +132,7 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                           ),
                         ),
                         const Spacer(),
-                        for (var i = 0; i < r.photoCount; i++)
+                        for (var i = 0; i < r.slideCount; i++)
                           AnimatedContainer(
                             duration: const Duration(milliseconds: 200),
                             margin: const EdgeInsets.only(left: 5),
@@ -143,10 +177,23 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                   const SizedBox(height: 14),
                   Text(r.title, style: Theme.of(context).textTheme.headlineMedium),
                   const SizedBox(height: 10),
-                  Text(r.description,
-                      style: const TextStyle(
-                          fontSize: 15, height: 1.55, color: AppColors.textSecondary)),
+                  if (hidden)
+                    const NoticeBanner(
+                      icon: Icons.lock_rounded,
+                      color: AppColors.ai,
+                      text: 'Photos and details of found items stay hidden until the finder '
+                          'approves a claim. If it’s yours, describe it in a lost report – '
+                          'the AI will match it and you can prove it’s yours.',
+                    )
+                  else
+                    Text(r.description,
+                        style: const TextStyle(
+                            fontSize: 15, height: 1.55, color: AppColors.textSecondary)),
                   const SizedBox(height: 20),
+                  if (widget.isMine && r.type == ReportType.found && matches.isNotEmpty) ...[
+                    _claims(context, matches),
+                    const SizedBox(height: 14),
+                  ],
                   if (widget.isMine) ...[
                     SoftCard(
                       padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
@@ -190,34 +237,32 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  AiDataCard(data: r.aiExtractedData),
+                  if (!hidden) ...[
+                    const SizedBox(height: 16),
+                    AiDataCard(data: r.aiExtractedData),
+                  ],
                   if (!widget.isMine) ...[
                     const SizedBox(height: 16),
                     SoftCard(
                       child: Row(
                         children: [
-                          Avatar(r.type == ReportType.found ? 'Abdul Wahab' : 'Sara Iqbal',
-                              radius: 22),
+                          Avatar(r.displayName, radius: 22),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                    r.type == ReportType.found
-                                        ? 'Posted by a finder'
-                                        : 'Posted by the owner',
+                                    '${r.type == ReportType.found ? 'Found' : 'Lost'} by '
+                                    '${r.displayName}',
                                     style: const TextStyle(fontWeight: FontWeight.w800)),
                                 const SizedBox(height: 2),
-                                const Text('Identity hidden until verification',
+                                const Text('Contact details hidden until verification',
                                     style: TextStyle(
                                         fontSize: 12, color: AppColors.textSecondary)),
                               ],
                             ),
                           ),
-                          const Pill('4 returns',
-                              color: AppColors.found, icon: Icons.star_rounded),
                         ],
                       ),
                     ),
@@ -228,6 +273,51 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  /// Finder's list of people claiming this found item.
+  Widget _claims(BuildContext context, List<Match> matches) {
+    final waiting = matches.where((m) => m.status == MatchStatus.answered).length;
+    String label(Match m) => switch (m.status) {
+          MatchStatus.pending => 'Possible owner · hasn’t answered yet',
+          MatchStatus.answered => 'Answered correctly · review now',
+          MatchStatus.verified => 'Approved · chat open',
+          MatchStatus.declined => 'Declined',
+          MatchStatus.resolved => 'Returned 🎉',
+          MatchStatus.dismissed => 'Not theirs',
+        };
+    return SoftCard(
+      shadowColor: AppColors.warning,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.fact_check_rounded, color: AppColors.warning, size: 20),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text('Claims', style: TextStyle(fontWeight: FontWeight.w800)),
+              ),
+              if (waiting > 0)
+                Pill('$waiting to review', color: AppColors.warning, solid: true),
+            ],
+          ),
+          const SizedBox(height: 6),
+          for (final m in matches)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Avatar(m.lostReport.displayName, radius: 18),
+              title: Text(m.lostReport.displayName,
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(label(m), style: const TextStyle(fontSize: 12)),
+              trailing: ScoreRing(score: m.finalScore, size: 36),
+              onTap: () => Navigator.push(
+                  context, MaterialPageRoute(builder: (_) => ClaimReviewScreen(match: m))),
+            ),
         ],
       ),
     );
@@ -276,7 +366,8 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
                       borderRadius: BorderRadius.circular(16),
                       onTap: () {
                         Navigator.pop(ctx);
-                        showSnack(context, '${s.$3}: share link ready (demo).');
+                        showSnack(context, '${s.$3} sharing is coming soon.',
+                            icon: s.$1, color: s.$2);
                       },
                       child: Padding(
                         padding: const EdgeInsets.all(6),
@@ -330,7 +421,7 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
             const SizedBox(width: 12),
             Expanded(
               child: OutlinedButton.icon(
-                onPressed: () => _confirmResolve(context),
+                onPressed: r.status.stage >= 3 ? null : () => _confirmResolve(context, r),
                 icon: const Icon(Icons.task_alt_rounded, color: AppColors.found),
                 label: const Text('Resolved'),
               ),
@@ -340,7 +431,7 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
         const SizedBox(height: 4),
         TextButton.icon(
           style: TextButton.styleFrom(foregroundColor: AppColors.danger),
-          onPressed: () => _confirmDelete(context),
+          onPressed: () => _confirmDelete(context, r),
           icon: const Icon(Icons.delete_outline_rounded),
           label: const Text('Delete report'),
         ),
@@ -349,20 +440,29 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
     return [
       GradientButton(
         gradient: r.type == ReportType.found ? AppGradients.found : AppGradients.lost,
-        onPressed: () {
+        onPressed: () async {
           if (r.type == ReportType.lost) {
-            showSnack(context, 'The owner has been notified that you may have found it!',
+            // Reporting it as found lets the matcher pair it with this owner.
+            Navigator.push(context,
+                MaterialPageRoute(builder: (_) => const ReportFormScreen(type: ReportType.found)));
+            showSnack(context, 'Report it as found – we’ll match it with the owner.',
                 icon: Icons.volunteer_activism_rounded);
             return;
           }
-          final match = MockData.matches.firstWhere(
-            (m) => m.foundReport.reportId == r.reportId,
-            orElse: () => MockData.matches.first,
-          );
-          Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => MatchDetailScreen(match: match)),
-          );
+          final match = await MatchService.instance.myMatchFor(r.reportId);
+          if (!context.mounted) return;
+          if (match != null) {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => MatchDetailScreen(match: match)),
+            );
+          } else {
+            // Claims go through a lost report so the AI can compare the two.
+            Navigator.push(context,
+                MaterialPageRoute(builder: (_) => const ReportFormScreen(type: ReportType.lost)));
+            showSnack(context, 'Describe your lost item first – we’ll match it and you can verify.',
+                icon: Icons.auto_awesome_rounded, color: const Color(0xFFD8B4FE));
+          }
         },
         icon: r.type == ReportType.found
             ? Icons.front_hand_rounded
@@ -372,7 +472,7 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
     ];
   }
 
-  void _confirmResolve(BuildContext context) {
+  void _confirmResolve(BuildContext context, Report r) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -386,9 +486,17 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
           FilledButton(
             style: FilledButton.styleFrom(
                 backgroundColor: AppColors.found, minimumSize: const Size(100, 44)),
-            onPressed: () {
+            onPressed: () async {
               Navigator.pop(ctx);
-              showSnack(context, 'Report marked as resolved. 🎉');
+              try {
+                await ReportService.instance.setStatus(r.reportId, ReportStatus.resolved);
+                if (context.mounted) showSnack(context, 'Report marked as resolved. 🎉');
+              } catch (e) {
+                if (context.mounted) {
+                  showSnack(context, friendlyError(e),
+                      icon: Icons.error_rounded, color: AppColors.lost);
+                }
+              }
             },
             child: const Text('Resolve'),
           ),
@@ -397,7 +505,7 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
     );
   }
 
-  void _confirmDelete(BuildContext context) {
+  void _confirmDelete(BuildContext context, Report r) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -411,11 +519,17 @@ class _ReportDetailScreenState extends State<ReportDetailScreen> {
           FilledButton(
             style: FilledButton.styleFrom(
                 backgroundColor: AppColors.danger, minimumSize: const Size(100, 44)),
-            onPressed: () {
+            onPressed: () async {
               Navigator.pop(ctx);
-              Navigator.pop(context);
-              showSnack(context, 'Report deleted.',
-                  icon: Icons.delete_rounded, color: AppColors.danger);
+              final messenger = ScaffoldMessenger.of(context);
+              final nav = Navigator.of(context);
+              try {
+                await ReportService.instance.delete(r);
+                nav.pop();
+                messenger.showSnackBar(const SnackBar(content: Text('Report deleted.')));
+              } catch (e) {
+                messenger.showSnackBar(SnackBar(content: Text(friendlyError(e))));
+              }
             },
             child: const Text('Delete'),
           ),

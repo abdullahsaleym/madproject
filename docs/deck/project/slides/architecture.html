@@ -1,0 +1,52 @@
+<section id="architecture" data-transition="push">
+<x-shape kind="ellipse" class="orb v" style="left:1300px; top:560px;"></x-shape>
+<x-embed style="position:absolute; left:960px; top:150px; width:860px; height:800px;"><!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:"Segoe UI",system-ui,sans-serif}
+.stage{position:absolute;inset:0;perspective:1800px;perspective-origin:50% 30%}
+.stack{position:absolute;left:50%;top:52%;transform-style:preserve-3d;animation:sway 12s ease-in-out infinite alternate}
+@keyframes sway{from{transform:rotateX(58deg) rotateZ(-38deg)}to{transform:rotateX(58deg) rotateZ(-22deg)}}
+.plane{position:absolute;left:-250px;top:-170px;width:500px;height:340px;border-radius:40px;transform-style:preserve-3d;
+ display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;color:#fff;
+ border:2px solid rgba(255,255,255,.35);box-shadow:0 40px 80px rgba(5,3,20,.6)}
+.plane b{font-size:40px;letter-spacing:.5px}
+.plane span{font-size:24px;opacity:.9}
+.p1{background:linear-gradient(135deg,rgba(14,165,233,.85),rgba(34,211,238,.6));transform:translateZ(0px);animation:b1 6s ease-in-out infinite alternate}
+.p2{background:linear-gradient(135deg,rgba(139,92,246,.88),rgba(236,72,153,.6));transform:translateZ(170px);animation:b2 6s ease-in-out infinite alternate}
+.p3{background:linear-gradient(135deg,rgba(249,115,22,.88),rgba(251,191,36,.6));transform:translateZ(340px);animation:b3 6s ease-in-out infinite alternate}
+@keyframes b1{from{transform:translateZ(0)}to{transform:translateZ(-20px)}}
+@keyframes b2{from{transform:translateZ(170px)}to{transform:translateZ(190px)}}
+@keyframes b3{from{transform:translateZ(340px)}to{transform:translateZ(380px)}}
+.beam{position:absolute;left:-3px;top:-3px;width:6px;height:6px;transform-style:preserve-3d}
+.beam i{position:absolute;width:4px;height:380px;left:0;top:0;background:linear-gradient(#fff,rgba(255,255,255,0));
+ transform-origin:top;transform:rotateX(-90deg);opacity:.5}
+</style></head><body><div class="stage"><div class="stack">
+<div class="plane p1"><b>Firebase</b><span>Auth · Firestore · Rules · AI Logic</span></div>
+<div class="plane p2"><b>Logic &amp; AI</b><span>Gemini · Matching · Claims</span></div>
+<div class="plane p3"><b>Flutter app</b><span>Android · iOS · Web</span></div>
+<div class="beam" style="transform:translate3d(-180px,-110px,0)"><i></i></div>
+<div class="beam" style="transform:translate3d(180px,110px,0)"><i></i></div>
+</div></div></body></html></x-embed>
+<div style="width:780px;">
+<div class="head">
+<p class="eyebrow-pill in">Part 1 · Abdullah Saleem</p>
+<h2 class="in" style="--i:1;">Serverless on Firebase</h2>
+<p class="lead in" style="--i:2;">No server of our own: Google runs it 24/7, on the free plan.</p>
+</div>
+<div class="col" style="gap:20px;">
+<div class="card in" style="--i:3; flex-direction:row; align-items:center; gap:24px; padding:28px 32px;">
+<x-icon name="Key" style="width:48px; height:48px; color:#9D8FFF;"></x-icon>
+<div class="col" style="gap:4px;"><h3 style="font-size:32px;">Authentication</h3><p class="body" style="font-size:24px;">Email &amp; password accounts, password reset</p></div>
+</div>
+<div class="card in" style="--i:4; flex-direction:row; align-items:center; gap:24px; padding:28px 32px;">
+<x-icon name="Database" style="width:48px; height:48px; color:#9D8FFF;"></x-icon>
+<div class="col" style="gap:4px;"><h3 style="font-size:32px;">Cloud Firestore</h3><p class="body" style="font-size:24px;">Real-time database – chat and matches update live</p></div>
+</div>
+<div class="card in" style="--i:5; flex-direction:row; align-items:center; gap:24px; padding:28px 32px;">
+<x-icon name="Lock" style="width:48px; height:48px; color:#9D8FFF;"></x-icon>
+<div class="col" style="gap:4px;"><h3 style="font-size:32px;">Security Rules</h3><p class="body" style="font-size:24px;">Every read and write checked on Google’s servers</p></div>
+</div>
+</div>
+</div>
+<div class="foot"><p>FindBack</p><p class="num"></p></div>
+<aside>Abdullah: FindBack has three layers: the Flutter app, our logic and AI services, and Firebase. Firebase gives us authentication, a real-time database and server-side security rules, so we never ran our own server, and it costs nothing on the free Spark plan. Live updates come from Firestore listeners: when one phone writes a chat message, the other phone receives it within a second.</aside>
+</section>

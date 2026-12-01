@@ -1,7 +1,11 @@
-import 'package:flutter/material.dart';
+import 'dart:typed_data';
 
-import '../../data/mock_data.dart';
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+
 import '../../models/models.dart';
+import '../../services/report_pipeline.dart';
+import '../../services/report_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/common.dart';
@@ -28,13 +32,36 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
   final _question = TextEditingController();
   final _answer = TextEditingController();
 
-  late int _photos = widget.initial?.photoCount ?? 0; // placeholder until image_picker
+  /// Up to 3 photos, cover first. In edit mode the existing ones are loaded.
+  final List<Uint8List> _photoList = [];
+  bool _loadingPhotos = false;
+  bool _photosChanged = false;
   late String? _category = widget.initial?.category;
   late DateTime _when = widget.initial?.timestamp ?? DateTime.now();
-  bool _anonymous = false;
+  late bool _anonymous = widget.initial?.anonymous ?? false;
+  late bool _hidePhotos = widget.initial?.hidePhotos ?? false;
+
+  int get _photos => _photoList.length;
 
   bool get _isLost => widget.type == ReportType.lost;
   bool get _editing => widget.initial != null;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initial case final r? when r.photoCount > 0) {
+      _loadingPhotos = true;
+      ReportService.instance.allPhotos(r).then((photos) {
+        if (!mounted) return;
+        setState(() {
+          _photoList.insertAll(0, photos);
+          _loadingPhotos = false;
+        });
+      }, onError: (_) {
+        if (mounted) setState(() => _loadingPhotos = false);
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -62,29 +89,75 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
     setState(() => _when = DateTime(_when.year, _when.month, _when.day, time.hour, time.minute));
   }
 
+  Future<void> _addPhoto() async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_camera_rounded, color: AppColors.sky),
+              title: const Text('Take a photo'),
+              onTap: () => Navigator.pop(ctx, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_rounded, color: AppColors.accent),
+              title: const Text('Choose from gallery'),
+              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (source == null) return;
+    try {
+      final file = await ImagePicker()
+          .pickImage(source: source, maxWidth: 1280, maxHeight: 1280, imageQuality: 80);
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      if (mounted) {
+        setState(() {
+          _photoList.add(bytes);
+          _photosChanged = true;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        showSnack(context, 'Couldn’t open the camera or gallery.',
+            icon: Icons.no_photography_rounded, color: AppColors.lost);
+      }
+    }
+  }
+
   void _submit() {
+    if (_loadingPhotos) return;
     if (_photos == 0) {
       showSnack(context, 'Add at least one photo so AI can analyse the item.',
           icon: Icons.add_a_photo_rounded, color: AppColors.warning);
       return;
     }
     if (!_formKey.currentState!.validate()) return;
-    if (_editing) {
-      Navigator.pop(context);
-      showSnack(context, 'Report updated – matching re-run with your changes.',
-          icon: Icons.auto_awesome_rounded, color: const Color(0xFFD8B4FE));
-      return;
-    }
+    final draft = ReportDraft(
+      type: widget.type,
+      title: _title.text.trim(),
+      category: _category ?? 'Other',
+      description: _description.text.trim(),
+      location: _location.text.trim(),
+      when: _when,
+      anonymous: _anonymous,
+      hidePhotos: _isLost && _hidePhotos,
+      verificationQuestion: _question.text.trim(),
+      verificationAnswer: _answer.text.trim(),
+      photos: List.of(_photoList),
+      photosChanged: !_editing || _photosChanged,
+      original: widget.initial,
+    );
     Navigator.pushReplacement(
       context,
-      MaterialPageRoute(
-        builder: (_) => AiAnalysisScreen(
-          type: widget.type,
-          title: _title.text.trim(),
-          category: _category ?? 'Other',
-          location: _location.text.trim(),
-        ),
-      ),
+      MaterialPageRoute(builder: (_) => AiAnalysisScreen(draft: draft)),
     );
   }
 
@@ -184,7 +257,7 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
                   _section(
                     2,
                     'What is it?',
-                    'Name and category',
+                    _isLost ? 'Name and category' : 'Public title and category',
                     Icons.sell_rounded,
                     AppColors.accent,
                     Column(
@@ -192,9 +265,15 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
                       children: [
                         TextFormField(
                           controller: _title,
-                          decoration: const InputDecoration(
-                            hintText: 'e.g. Black JanSport backpack',
-                            prefixIcon: Icon(Icons.label_rounded),
+                          decoration: InputDecoration(
+                            hintText:
+                                _isLost ? 'e.g. Black JanSport backpack' : 'e.g. Black backpack',
+                            helperText: _isLost
+                                ? null
+                                : 'Shown publicly – keep it vague. Don’t mention brands, '
+                                    'stickers, sizes or anything an owner should prove.',
+                            helperMaxLines: 2,
+                            prefixIcon: const Icon(Icons.label_rounded),
                           ),
                           validator: (v) =>
                               (v == null || v.trim().isEmpty) ? 'Required' : null,
@@ -214,8 +293,10 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
                   ),
                   _section(
                     3,
-                    'Details',
-                    'Colour, brand, stickers, scratches, contents…',
+                    _isLost ? 'Details' : 'Private details',
+                    _isLost
+                        ? 'Colour, brand, stickers, scratches, contents…'
+                        : '🔒 Only you and the approved owner will see this and the photos',
                     Icons.description_rounded,
                     AppColors.ai,
                     TextFormField(
@@ -240,16 +321,9 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
                       children: [
                         TextFormField(
                           controller: _location,
-                          decoration: InputDecoration(
+                          decoration: const InputDecoration(
                             hintText: 'e.g. University Cafeteria',
-                            prefixIcon: const Icon(Icons.place_rounded),
-                            suffixIcon: IconButton(
-                              tooltip: 'Use current location',
-                              icon: const Icon(Icons.my_location_rounded,
-                                  color: AppColors.primary),
-                              onPressed: () =>
-                                  setState(() => _location.text = 'Current location (demo)'),
-                            ),
+                            prefixIcon: Icon(Icons.place_rounded),
                           ),
                           validator: (v) =>
                               (v == null || v.trim().isEmpty) ? 'Required' : null,
@@ -259,7 +333,7 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
                           spacing: 6,
                           runSpacing: 6,
                           children: [
-                            for (final p in MockData.popularPlaces)
+                            for (final p in popularPlaces)
                               ActionChip(
                                 avatar: const Icon(Icons.history_rounded, size: 16),
                                 label: Text(p, style: const TextStyle(fontSize: 12)),
@@ -307,9 +381,14 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
                           const SizedBox(height: 10),
                           TextFormField(
                             controller: _answer,
-                            decoration: const InputDecoration(
-                              hintText: 'Expected answer',
-                              prefixIcon: Icon(Icons.key_rounded),
+                            decoration: InputDecoration(
+                              hintText: _editing
+                                  ? 'New expected answer (leave blank to keep)'
+                                  : 'Expected answer',
+                              helperText: 'Keep it to a word or two, e.g. “keychain”. '
+                                  'A claim passes if it contains this.',
+                              helperMaxLines: 2,
+                              prefixIcon: const Icon(Icons.key_rounded),
                             ),
                             validator: (v) => !_editing && (v == null || v.trim().isEmpty)
                                 ? 'Required'
@@ -331,12 +410,29 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
                           style: TextStyle(fontSize: 12)),
                     ),
                   ),
+                  if (_isLost) ...[
+                    const SizedBox(height: 10),
+                    SoftCard(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                      child: SwitchListTile(
+                        value: _hidePhotos,
+                        onChanged: (v) => setState(() => _hidePhotos = v),
+                        secondary: const IconBox(Icons.hide_image_rounded,
+                            color: AppColors.textSecondary, size: 38),
+                        title: const Text('Hide my photos',
+                            style: TextStyle(fontWeight: FontWeight.w700)),
+                        subtitle: const Text(
+                            'Only finders reviewing your claim will see them',
+                            style: TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 24),
                   GradientButton(
                     gradient: widget.type.gradient,
                     onPressed: _submit,
                     icon: _editing ? Icons.save_rounded : Icons.auto_awesome_rounded,
-                    label: _editing ? 'Save changes' : 'Submit & analyse with AI',
+                    label: _editing ? 'Save & re-run matching' : 'Submit & analyse with AI',
                   ),
                   const SizedBox(height: 10),
                   Text('Reports auto-expire after 30 days.',
@@ -463,15 +559,33 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
   Widget _photoSlot(int i) {
     final filled = i < _photos;
     final c = (_category != null ? categoryByName(_category!).color : widget.type.color);
+    final photo = filled ? _photoList[i] : null;
+    if (_loadingPhotos && i < widget.initial!.photoCount) {
+      return AspectRatio(
+        aspectRatio: 1,
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            gradient: AppGradients.of(c),
+          ),
+          child: const Center(
+              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5)),
+        ),
+      );
+    }
     return AspectRatio(
       aspectRatio: 1,
       child: GestureDetector(
-        onTap: () => setState(() {
-          // demo behaviour: tap empty slot to "add", filled slot to remove
-          _photos = filled ? i : (i + 1).clamp(0, 3);
-        }),
+        // Tap an empty slot to add a photo, a filled slot to remove it.
+        onTap: () => filled
+            ? setState(() {
+                _photoList.removeAt(i);
+                _photosChanged = true;
+              })
+            : _addPhoto(),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 220),
+          clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
             gradient: filled ? AppGradients.of(c) : null,
@@ -484,8 +598,13 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
           child: filled
               ? Stack(
                   children: [
-                    const Center(
-                        child: Icon(Icons.image_rounded, color: Colors.white, size: 36)),
+                    Positioned.fill(
+                      child: Image.memory(photo!,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => const Center(
+                              child:
+                                  Icon(Icons.image_rounded, color: Colors.white, size: 36))),
+                    ),
                     if (i == 0)
                       Positioned(
                         left: 6,

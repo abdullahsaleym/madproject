@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
-import '../../data/mock_data.dart';
 import '../../models/models.dart';
+import '../../services/auth_service.dart';
+import '../../services/chat_service.dart';
+import '../../services/match_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/common.dart';
@@ -17,12 +19,18 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
-  late final List<ChatMessage> _messages = [...MockData.chatMessages];
+  final _chats = ChatService.instance;
+  late final Stream<List<ChatMessage>> _messages = _chats.messages(widget.thread.id);
+  late final Stream<ChatThread?> _threadStream = _chats.watch(widget.thread.id);
+  String _myName = 'FindBack user';
+  int _lastCount = 0;
 
   @override
   void initState() {
     super.initState();
     _input.addListener(() => setState(() {}));
+    _chats.markRead(widget.thread.id).ignore();
+    AuthService.instance.loadCurrentUser().then((u) => _myName = u.name).ignore();
   }
 
   @override
@@ -32,19 +40,37 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
-  void _send([String? preset]) {
+  Future<void> _send([String? preset]) async {
     final text = (preset ?? _input.text).trim();
     if (text.isEmpty) return;
-    setState(() {
-      _messages.add(ChatMessage(text, mine: true, time: DateTime.now()));
-      _input.clear();
-    });
+    _input.clear();
+    try {
+      await _chats.send(widget.thread, text, myName: _myName);
+    } catch (e) {
+      if (mounted) {
+        showSnack(context, friendlyError(e), icon: Icons.error_rounded, color: AppColors.lost);
+      }
+    }
+  }
+
+  void _scrollToEnd() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
         _scroll.animateTo(_scroll.position.maxScrollExtent,
             duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
       }
     });
+  }
+
+  Future<void> _markReturned() async {
+    try {
+      await MatchService.instance.resolve(widget.thread.id);
+      if (mounted) showSnack(context, 'Item marked as returned. 🎉');
+    } catch (e) {
+      if (mounted) {
+        showSnack(context, friendlyError(e), icon: Icons.error_rounded, color: AppColors.lost);
+      }
+    }
   }
 
   void _attach() {
@@ -68,7 +94,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   onTap: () {
                     Navigator.pop(ctx);
                     if (a.$3 == 'Meet-up spot') {
-                      _send('📍 Let’s meet at: University Cafeteria (main entrance)');
+                      _pickMeetup();
                     } else {
                       showSnack(context, '${a.$3} sharing coming soon.',
                           icon: a.$1, color: a.$2);
@@ -93,9 +119,39 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  void _pickMeetup() {
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final p in popularPlaces)
+              ListTile(
+                leading: const Icon(Icons.location_on_rounded, color: AppColors.lost),
+                title: Text(p),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _send('📍 Let’s meet at: $p');
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final t = widget.thread;
+    return StreamBuilder<ChatThread?>(
+      stream: _threadStream,
+      initialData: widget.thread,
+      builder: (context, snap) => _build(context, snap.data ?? widget.thread),
+    );
+  }
+
+  Widget _build(BuildContext context, ChatThread t) {
     final cat = categoryByName(t.category);
     return Scaffold(
       appBar: AppBar(
@@ -111,11 +167,11 @@ class _ChatScreenState extends State<ChatScreen> {
                 children: [
                   Text(t.otherUserName,
                       style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                  Text(t.online ? 'Online' : 'Last seen ${timeAgo(t.lastTime)}',
-                      style: TextStyle(
+                  Text('Last message ${timeAgo(t.lastTime)}',
+                      style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: t.online ? AppColors.found : AppColors.textSecondary)),
+                          color: AppColors.textSecondary)),
                 ],
               ),
             ),
@@ -129,16 +185,17 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           PopupMenuButton<String>(
             onSelected: (v) {
-              if (v == 'flag') showFlagSheet(context);
-              if (v == 'resolve') showSnack(context, 'Item marked as returned. 🎉');
+              if (v == 'flag') showFlagSheet(context, userId: t.otherUserId);
+              if (v == 'resolve') _markReturned();
             },
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                  value: 'resolve',
-                  child: ListTile(
-                      leading: Icon(Icons.celebration_rounded, color: AppColors.found),
-                      title: Text('Mark item as returned'))),
-              PopupMenuItem(
+            itemBuilder: (_) => [
+              if (!t.resolved)
+                const PopupMenuItem(
+                    value: 'resolve',
+                    child: ListTile(
+                        leading: Icon(Icons.celebration_rounded, color: AppColors.found),
+                        title: Text('Mark item as returned'))),
+              const PopupMenuItem(
                   value: 'flag',
                   child: ListTile(
                       leading: Icon(Icons.flag_rounded, color: AppColors.danger),
@@ -195,36 +252,51 @@ class _ChatScreenState extends State<ChatScreen> {
                       ],
                     ),
                   ),
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.found,
-                      minimumSize: const Size(0, 36),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+                  if (t.resolved)
+                    const Pill('Returned 🎉', color: AppColors.teal)
+                  else
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.found,
+                        minimumSize: const Size(0, 36),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        textStyle:
+                            const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+                      ),
+                      onPressed: _markReturned,
+                      child: const Text('Returned'),
                     ),
-                    onPressed: () => showSnack(context, 'Item marked as returned. 🎉'),
-                    child: const Text('Returned'),
-                  ),
                 ],
               ),
             ),
           ),
           Expanded(
-            child: ListView.builder(
-              controller: _scroll,
-              padding: const EdgeInsets.all(16),
-              itemCount: _messages.length + 1,
-              itemBuilder: (_, i) {
-                if (i == 0) {
-                  return const Padding(
-                    padding: EdgeInsets.only(bottom: 12),
-                    child: Center(
-                      child: Pill('🔒 Meet in a public place on campus',
-                          color: AppColors.warning),
-                    ),
-                  );
+            child: StreamBuilder<List<ChatMessage>>(
+              stream: _messages,
+              builder: (context, snap) {
+                final messages = snap.data ?? const <ChatMessage>[];
+                if (messages.length != _lastCount) {
+                  if (_lastCount != 0) _chats.markRead(t.id).ignore();
+                  _lastCount = messages.length;
+                  _scrollToEnd();
                 }
-                return _Bubble(message: _messages[i - 1]);
+                return ListView.builder(
+                  controller: _scroll,
+                  padding: const EdgeInsets.all(16),
+                  itemCount: messages.length + 1,
+                  itemBuilder: (_, i) {
+                    if (i == 0) {
+                      return const Padding(
+                        padding: EdgeInsets.only(bottom: 12),
+                        child: Center(
+                          child: Pill('🔒 Meet in a public place on campus',
+                              color: AppColors.warning),
+                        ),
+                      );
+                    }
+                    return _Bubble(message: messages[i - 1]);
+                  },
+                );
               },
             ),
           ),

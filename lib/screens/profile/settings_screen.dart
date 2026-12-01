@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../main.dart';
+import '../../services/auth_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
 import '../info/info_screens.dart';
@@ -117,7 +118,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ]),
           const SizedBox(height: 24),
           const Center(
-            child: Text('FindBack v0.2.0 · Made with 💜 at Bahria University',
+            child: Text('FindBack v1.0.0 · Made with 💜 at Bahria University',
                 style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
           ),
         ],
@@ -169,8 +170,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
           FilledButton(
             style: FilledButton.styleFrom(
                 backgroundColor: AppColors.danger, minimumSize: const Size(100, 44)),
-            onPressed: () =>
-                Navigator.of(context).pushNamedAndRemoveUntil(Routes.login, (_) => false),
+            onPressed: () async {
+              Navigator.pop(ctx);
+              try {
+                await AuthService.instance.deleteAccount();
+                if (!mounted) return;
+                Navigator.of(context).pushNamedAndRemoveUntil(Routes.login, (_) => false);
+              } catch (e) {
+                if (!mounted) return;
+                showSnack(context, friendlyError(e),
+                    icon: Icons.error_rounded, color: AppColors.danger);
+              }
+            },
             child: const Text('Delete'),
           ),
         ],

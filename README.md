@@ -1,17 +1,46 @@
-# findback
+# FindBack
 
-A new Flutter project.
+AI-powered campus lost & found app built with Flutter and Firebase.
 
-## Getting Started
+- **Auth** – Firebase Authentication (email + password).
+- **Data** – Cloud Firestore: `users`, `reports`, `matches`, `chats`, `stories`, notifications.
+- **Photos** – compressed on the device and stored in Firestore: a small `thumbnail` on each
+  report plus full photos in `reports/{id}/photos` (works on the free Spark plan).
+- **AI** – Gemini through Firebase AI Logic extracts category, colour, brand and features from
+  photos; if the AI call fails, a text-based fallback is used.
+- **Matching** – weighted, explainable score in `lib/services/matching.dart`
+  (Category, Colour, Brand, Features, Description; weights depend on the category).
+- **Verification** – the finder's answer is stored in a private sub-document; the Firestore
+  security rules check the claimant's answer, so it never reaches the claimant's device.
 
-This project is a starting point for a Flutter application.
+## First-time setup
 
-A few resources to get you started if this is your first Flutter project:
+1. Create a project at <https://console.firebase.google.com>.
+2. In the console enable:
+   - **Authentication → Sign-in method → Email/Password**
+   - **Firestore Database** (production mode)
+   - **AI Logic** (choose the *Gemini Developer API*)
+3. In this folder, sign in and connect the app (this overwrites `lib/firebase_options.dart`):
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+   ```bash
+   firebase login
+   flutterfire configure
+   ```
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+4. Deploy the security rules:
+
+   ```bash
+   firebase deploy --only firestore:rules
+   ```
+
+5. Run the app:
+
+   ```bash
+   flutter run
+   ```
+
+## Tests
+
+```bash
+flutter test
+```
