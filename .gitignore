@@ -53,3 +53,7 @@ app.*.map.json
 # PPTX build tooling
 tool/pptx/node_modules/
 tool/pptx/bg/
+
+# Firebase deploy cache and Office lock files
+.firebase/
+~$*
