@@ -49,3 +49,7 @@ app.*.map.json
 
 # Built app
 *.apk
+
+# PPTX build tooling
+tool/pptx/node_modules/
+tool/pptx/bg/
