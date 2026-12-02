@@ -57,3 +57,12 @@ tool/pptx/bg/
 # Firebase deploy cache and Office lock files
 .firebase/
 ~$*
+
+# Generated documents (kept locally, not in the repo)
+docs/*.pdf
+docs/*.pptx
+docs/*.html
+docs/deck/
+docs/guide/
+docs/viva/
+docs/showcase/*.html
